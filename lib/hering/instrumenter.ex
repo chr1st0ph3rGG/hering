@@ -50,6 +50,8 @@ defmodule Hering.Instrumenter do
 
   alias Hering.Site
 
+  @definition_forms [:def, :defp, :defmacro, :defmacrop, :defmodule]
+
   @type instrumented :: %{
           ast: Macro.t(),
           module: module(),
@@ -767,8 +769,7 @@ defmodule Hering.Instrumenter do
   defp statement_candidate?({:quote, _meta, _args}), do: false
   defp statement_candidate?({:@, _meta, _args}), do: false
 
-  defp statement_candidate?({form, _meta, _args})
-       when form in [:def, :defp, :defmacro, :defmacrop, :defmodule], do: false
+  defp statement_candidate?({form, _meta, _args}) when form in @definition_forms, do: false
 
   defp statement_candidate?(_other), do: true
 
