@@ -35,6 +35,43 @@ defmodule Hering.GateTest do
     Report.build([@demo_file], sites, unsupported, [])
   end
 
+  defp below_boundary_report do
+    total = 100_000
+    covered = 94_999
+
+    sites =
+      for index <- 1..total do
+        %{
+          "id" => "branch:#{index}",
+          "file" => "lib/demo.ex",
+          "line" => index,
+          "column" => 1,
+          "kind" => "branch",
+          "outcome" => "branch_#{index}",
+          "hits" => if(index <= covered, do: 1, else: 0)
+        }
+      end
+
+    %{
+      "schema_version" => 1,
+      "files" => [@demo_file],
+      "sites" => sites,
+      "unsupported" => [],
+      "excluded" => [],
+      "summary" => %{
+        "line" => %{"covered" => 0, "total" => 0, "percent" => nil},
+        "statement" => %{"covered" => 0, "total" => 0, "percent" => nil},
+        "function" => %{"covered" => 0, "total" => 0, "percent" => nil},
+        "branch" => %{
+          "covered" => covered,
+          "total" => total,
+          "percent" => 100 * covered / total
+        },
+        "condition" => %{"covered" => 0, "total" => 0, "percent" => nil}
+      }
+    }
+  end
+
   defp unsupported_entry(kind) do
     %{
       "file" => "lib/demo.ex",
@@ -46,6 +83,7 @@ defmodule Hering.GateTest do
   end
 
   describe "thresholds" do
+    @tag timeout: 180_000
     test "95% exact boundary passes and 94.999% fails without rounding" do
       exact = report(%{"branch" => {19, 20}})
 
@@ -63,7 +101,7 @@ defmodule Hering.GateTest do
       assert {:ok, _} = Gate.evaluate(exact, %{thresholds: %{"branch" => "95%"}})
       assert {:ok, _} = Gate.evaluate(exact, %{thresholds: %{"branch" => 94.999}})
 
-      below = report(%{"branch" => {94_999, 100_000}})
+      below = below_boundary_report()
 
       assert {:error, result} = Gate.evaluate(below, %{thresholds: %{"branch" => 95}})
       refute result["passed"]
