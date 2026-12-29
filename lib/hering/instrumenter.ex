@@ -1121,6 +1121,8 @@ defmodule Hering.Instrumenter do
     collect_modules(body, acc, name)
   end
 
+  defp collect_modules({:quote, _meta, _args}, acc, _parent), do: acc
+
   defp collect_modules({:defimpl, _meta, [proto_ast, opts, body]}, acc, parent) do
     protocol = alias_to_module(proto_ast, parent)
     types = opts |> Keyword.get(:for, []) |> List.wrap()
