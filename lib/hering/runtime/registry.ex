@@ -19,6 +19,9 @@ defmodule Hering.Runtime.Registry do
 
   @registry_table :hering_runtime_registry
   @invalid_marker :"$hering_invalid"
+  @writer_count_key :"$hering_writers_active"
+  @closing_key :"$hering_closing"
+  @writer_key :"$hering_writer"
 
   @type table :: :ets.tid()
 
@@ -69,11 +72,25 @@ defmodule Hering.Runtime.Registry do
 
   @spec close(String.t(), table()) :: {:ok, map()} | {:error, term()}
   def close(token, table) do
+    case finalize(token, table) do
+      {:ok, counts, []} ->
+        {:ok, counts}
+
+      {:ok, _counts, active_writers} ->
+        {:error, {:incomplete, {:active_writers, active_writers}}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @spec finalize(String.t(), table()) :: {:ok, map(), [pid()]} | {:error, term()}
+  def finalize(token, table) do
     if Process.whereis(__MODULE__) == nil do
       {:error, :registry_unavailable}
     else
       try do
-        GenServer.call(__MODULE__, {:close, token, table}, 5_000)
+        GenServer.call(__MODULE__, {:finalize, token, table}, 5_000)
       catch
         :exit, _reason -> {:error, :registry_unavailable}
       end
@@ -136,11 +153,25 @@ defmodule Hering.Runtime.Registry do
     {:reply, :ok, state}
   end
 
-  def handle_call({:close, token, table}, _from, state) do
+  def handle_call({:close, token, table}, {caller, _tag}, state) do
+    {reply, state} = consume_for_close(token, table, caller, state)
+    {:reply, reply, state}
+  end
+
+  def handle_call({:finalize, token, table}, {caller, _tag}, state) do
+    {reply, state} = consume_for_close(token, table, caller, state)
+    {:reply, reply, state}
+  end
+
+  def handle_call(message, _from, state) do
+    {:reply, {:error, {:unknown_registry_call, message}}, state}
+  end
+
+  defp consume_for_close(token, table, caller, state) do
     reply =
       case :ets.lookup(@registry_table, token) do
         [{^token, ^table}] ->
-          result = finalize_table(table)
+          result = finalize_table(table, caller)
           :ets.delete(@registry_table, token)
           safe_delete_table(table)
           result
@@ -149,28 +180,62 @@ defmodule Hering.Runtime.Registry do
           {:error, :closed}
       end
 
-    {:reply, reply, state}
+    {reply, state}
   end
 
-  def handle_call(message, _from, state) do
-    {:reply, {:error, {:unknown_registry_call, message}}, state}
-  end
+  defp finalize_table(table, caller) do
+    :ets.insert(table, {@closing_key, true})
 
-  defp finalize_table(table) do
-    case :ets.lookup(table, @invalid_marker) do
-      [{@invalid_marker, reason}] ->
-        {:error, {:incomplete, reason}}
+    with :ok <- wait_for_inflight_writers(table),
+         :ok <- ensure_not_invalidated(table) do
+      counts =
+        for {id, hits} <- :ets.tab2list(table), is_binary(id), into: %{} do
+          {id, hits}
+        end
 
-      [] ->
-        counts =
-          for {id, hits} <- :ets.tab2list(table), is_binary(id), into: %{} do
-            {id, hits}
-          end
-
-        {:ok, counts}
+      {:ok, counts, active_writer_pids(table, caller)}
     end
   rescue
     ArgumentError -> {:error, :closed}
+  end
+
+  defp wait_for_inflight_writers(table, attempts \\ 100_000) do
+    in_flight =
+      case :ets.lookup(table, @writer_count_key) do
+        [{@writer_count_key, count}] when is_integer(count) and count > 0 -> count
+        _ -> 0
+      end
+
+    cond do
+      in_flight == 0 ->
+        :ok
+
+      attempts <= 0 ->
+        {:error, {:incomplete, {:writers_not_quiesced, in_flight}}}
+
+      true ->
+        :erlang.yield()
+        wait_for_inflight_writers(table, attempts - 1)
+    end
+  end
+
+  defp ensure_not_invalidated(table) do
+    case :ets.lookup(table, @invalid_marker) do
+      [{@invalid_marker, reason}] -> {:error, {:incomplete, reason}}
+      [] -> :ok
+    end
+  end
+
+  defp active_writer_pids(table, caller) do
+    registry_pid = self()
+
+    table
+    |> :ets.match({{@writer_key, :"$1"}, :_})
+    |> List.flatten()
+    |> Enum.filter(fn pid ->
+      is_pid(pid) and pid != caller and pid != registry_pid and Process.alive?(pid)
+    end)
+    |> Enum.sort()
   end
 
   defp safe_delete_table(table) do

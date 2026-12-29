@@ -196,25 +196,23 @@ benchmark runs recorded below use the tree containing that fix (commit
 
 ## Commands and recorded evidence
 
-The refreshed evidence runs (WP19 context-aware instrumentation refresh) were
-executed locally on 2026-12-29 under Linux x86_64 (2 vCPU, ~4 GB RAM
-container), Python 3.14.9, with the Hering tree at commit
-`dbc07f9efb03475bd4df5b97269d78fc4667e271` (clean); the earlier WP18 runs at
-`ac46277fb195a9492492b00e6c6edcb7a8f329c4` and WP12 runs at
-`4ce7240be7de068572c6c689e7bda7efc4ef8d1c` remain in their evidence
-directories:
+The refreshed evidence runs (WP24 runtime-finalization refresh) were executed
+locally on 2026-12-29 under Linux x86_64 (2 vCPU, ~4 GB RAM container), Python
+3.14.9, with the Hering tree at commit
+`a1e4e4923b3c8e9d7336e6a4bf32283f0a98ef09` (clean); the earlier
+WP19/WP18/WP12 runs remain in their evidence directories:
 
 ```sh
 # Elixir 1.18.4 / OTP 27.3.4
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP19/core-1.18.4-otp-27.3.4 \
+  --out .hering/evidence/WP24/core-1.18.4-otp-27.3.4 \
   --repetitions 3 --timeout 120
 
 # Elixir 1.20.5 / OTP 28.5
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP19/core-1.20.5-otp-28.5 \
+  --out .hering/evidence/WP24/core-1.20.5-otp-28.5 \
   --repetitions 3 --timeout 120
 ```
 
@@ -227,14 +225,16 @@ evidence pass; those targets are manifest-pinned only and no results or
 coverage claims are made for them. This is a partial evidence scope (core
 complete on both runtime pairs, extended unmeasured) stated explicitly.
 
-Relative to WP18, WP19 context-aware classification no longer counts
-compile-time/module-level branches, piped decisions or opaque macro-call
-arguments as supported runtime sites; those are reported as unsupported or
-unknown entries, so supported denominators decrease slightly and unsupported
-counts increase (details in `docs/ECOSYSTEM_BENCHMARK_RESULTS.md`).
+Relative to WP19, WP24 adds admission/quiescence accounting to every recorded
+hit; source inventory, supported metric counts, unsupported inventory and
+native-line comparisons are unchanged on the merged base, while Hering
+duration overhead increased (details in
+`docs/ECOSYSTEM_BENCHMARK_RESULTS.md`). For Plug the produced report marks all
+metrics incomplete because supervised application processes remain alive at
+finalization (active-writer evidence).
 
 Local cumulative gates on the measured tree: `mix format --check-formatted`,
-`mix compile --warnings-as-errors`, `mix test` (158 tests), `mix hering`,
+`mix compile --warnings-as-errors`, `mix test` (167 tests), `mix hering`,
 `python3 harness/check.py --self-test` and `python3 harness/check.py --verify`
 exited 0 under both runtime pairs;
 `python3 -m unittest discover -s benchmarks/ecosystem -p 'test_*.py'` ran 37
