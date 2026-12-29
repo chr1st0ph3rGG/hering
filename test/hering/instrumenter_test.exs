@@ -46,11 +46,7 @@ defmodule Hering.InstrumenterTest do
         runtime_ids = Enum.map(Enum.reject(session.sites, &(&1["kind"] == "line")), & &1["id"])
         assert Runtime.snapshot(session.run) == Map.new(runtime_ids, &{&1, 0})
 
-        unsupported_kinds =
-          session.unsupported |> Enum.map(& &1["kind"]) |> Enum.sort()
-
-        assert unsupported_kinds == ["condition"]
-        assert Enum.all?(session.unsupported, &(is_binary(&1["reason"]) and &1["reason"] != ""))
+        assert session.unsupported == []
       after
         Session.stop(session)
       end
@@ -105,16 +101,16 @@ defmodule Hering.InstrumenterTest do
                  "percent" => 100 * covered / 4
                }
 
+        expected_condition_covered =
+          %{"then" => 1, "else" => 1, "short_skip" => 1, "short_eval" => 2}[scenario]
+
         assert report["summary"]["condition"] == %{
-                 "covered" => 0,
-                 "total" => 0,
-                 "percent" => nil
+                 "covered" => expected_condition_covered,
+                 "total" => 6,
+                 "percent" => 100 * expected_condition_covered / 6
                }
 
-        unsupported_kinds =
-          report["unsupported"] |> Enum.map(& &1["kind"]) |> Enum.sort()
-
-        assert unsupported_kinds == ["condition"]
+        assert report["unsupported"] == []
       end
     end
 
