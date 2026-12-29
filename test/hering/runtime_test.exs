@@ -294,6 +294,90 @@ defmodule Hering.RuntimeTest do
     assert_raise ArgumentError, ~r/closed|stopped|invalid/i, fn -> Runtime.snapshot(run) end
   end
 
+  test "unjoined writer process makes finalization fail closed instead of claiming exact counts" do
+    token = "active-writer-#{System.unique_integer([:positive])}"
+    {:ok, run} = Runtime.start(["site"], token: token)
+    parent = self()
+    ready = make_ref()
+    release = make_ref()
+
+    writer =
+      spawn(fn ->
+        Runtime.record(token, "site")
+        send(parent, {:writer_ready, self(), ready})
+
+        receive do
+          {:release, ^release} -> :ok
+        end
+
+        Runtime.record(token, "site")
+        send(parent, {:writer_done, ready})
+      end)
+
+    assert_receive {:writer_ready, ^writer, ^ready}, 5_000
+    assert {:error, {:incomplete, {:active_writers, [^writer]}}} = Runtime.close(run)
+
+    send(writer, {:release, release})
+    assert_receive {:writer_done, ^ready}, 5_000
+
+    assert {:error, :closed} = Runtime.close(run)
+    assert_raise ArgumentError, ~r/closed|stopped|invalid/i, fn -> Runtime.snapshot(run) end
+  end
+
+  test "invalidated active run cannot produce successful finalized evidence" do
+    token = "invalidated-finalize-#{System.unique_integer([:positive])}"
+    {:ok, run} = Runtime.start(["site"], token: token)
+
+    parent = self()
+    barrier = make_ref()
+
+    invalidator =
+      Task.async(fn ->
+        send(parent, {:invalidator_ready, self(), barrier})
+
+        receive do
+          {:invalidate, ^barrier} -> Runtime.record(token, "unknown-site")
+        end
+      end)
+
+    invalidator_pid = invalidator.pid
+    assert_receive {:invalidator_ready, ^invalidator_pid, ^barrier}, 5_000
+    send(invalidator_pid, {:invalidate, barrier})
+    assert :ok = Task.await(invalidator, 5_000)
+
+    assert {:error, {:incomplete, _reason}} = Runtime.close(run)
+    assert {:error, :closed} = Runtime.close(run)
+    assert_raise ArgumentError, ~r/closed|stopped|invalid/i, fn -> Runtime.snapshot(run) end
+  end
+
+  test "late writer after finalization never raises and does not affect a new run" do
+    token = "late-writer-#{System.unique_integer([:positive])}"
+    {:ok, run} = Runtime.start(["site"], token: token)
+    assert {:ok, %{"site" => 0}} = Runtime.close(run)
+
+    parent = self()
+    barrier = make_ref()
+
+    writer =
+      Task.async(fn ->
+        send(parent, {:late_writer_ready, self(), barrier})
+
+        receive do
+          {:record, ^barrier} -> Runtime.record(token, "site")
+        end
+      end)
+
+    writer_pid = writer.pid
+    assert_receive {:late_writer_ready, ^writer_pid, ^barrier}, 5_000
+    send(writer_pid, {:record, barrier})
+    assert :ok = Task.await(writer, 5_000)
+    assert {:error, :closed} = Runtime.close(run)
+
+    {:ok, next} = Runtime.start(["site"], token: "next-#{token}")
+    assert Runtime.snapshot(next) == %{"site" => 0}
+    assert :ok = Runtime.stop(next)
+  end
+
   test "concurrent finalization has exactly one winner and exact joined counts, repeated 100 times" do
     for iteration <- 1..100 do
       token = "finalize-#{iteration}-#{System.unique_integer([:positive])}"
