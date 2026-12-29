@@ -11,6 +11,8 @@ defmodule Hering.Report do
   alias Hering.Site
 
   @schema_version 1
+  @report_keys ~w(schema_version files sites unsupported excluded summary)
+  @summary_keys ~w(covered total percent)
   @site_keys ~w(id file line column kind outcome hits)
   @location_keys ~w(file line column kind reason)
   @file_keys ~w(path sha256)
@@ -54,6 +56,44 @@ defmodule Hering.Report do
   end
 
   @doc """
+  Validates and normalizes a canonical schema-v1 report.
+
+  Requires `schema_version`, `files`, `sites`, `unsupported`, `excluded` and
+  `summary` (the adapter-only optional `"result"` key is preserved). Metadata
+  is validated and arrays are normalized through `build/4`; the supplied
+  summary must already agree with the site inventory (counts exactly,
+  percentages within `1.0e-9`) and contain all five standard metrics with
+  `nil` percentages for zero denominators. Raises `ArgumentError` for any
+  invalid, missing, duplicated or inconsistent input. The optional `"result"`
+  value is never used as coverage evidence.
+  """
+  @spec validate!(map()) :: report()
+  def validate!(report) when is_map(report) do
+    report = stringify_top_keys(report)
+    require_report_fields!(report)
+    validate_schema_version!(report["schema_version"])
+
+    files = fetch_report_list!(report, "files")
+    sites = fetch_report_list!(report, "sites")
+    unsupported = fetch_report_list!(report, "unsupported")
+    excluded = fetch_report_list!(report, "excluded")
+    summary = fetch_report_summary!(report)
+
+    canonical = build(files, sites, unsupported, excluded)
+    validate_summary!(summary, canonical["summary"])
+
+    if Map.has_key?(report, "result") do
+      Map.put(canonical, "result", report["result"])
+    else
+      canonical
+    end
+  end
+
+  def validate!(other) do
+    raise ArgumentError, "invalid report: expected a map, got: #{inspect(other)}"
+  end
+
+  @doc """
   Builds a canonical file entry with a relative path and SHA256 of the
   original source bytes.
   """
@@ -75,6 +115,138 @@ defmodule Hering.Report do
       File.write(path, JSON.encode!(report) <> "\n")
     rescue
       exception -> {:error, exception}
+    end
+  end
+
+  defp stringify_top_keys(map) do
+    Map.new(map, fn
+      {key, value} when is_atom(key) -> {Atom.to_string(key), value}
+      {key, value} when is_binary(key) -> {key, value}
+      {key, _value} -> raise ArgumentError, "invalid report key: #{inspect(key)}"
+    end)
+  end
+
+  defp require_report_fields!(report) do
+    keys = Map.keys(report)
+    missing = @report_keys -- keys
+    extra = keys -- (@report_keys ++ ["result"])
+
+    if missing != [] or extra != [] do
+      raise ArgumentError,
+            "invalid report: missing fields #{inspect(Enum.sort(missing))}, unknown fields #{inspect(Enum.sort(extra))}"
+    end
+  end
+
+  defp validate_schema_version!(1), do: :ok
+
+  defp validate_schema_version!(other) do
+    raise ArgumentError,
+          "invalid report schema_version: expected integer 1, got: #{inspect(other)}"
+  end
+
+  defp fetch_report_list!(report, key) do
+    case Map.fetch!(report, key) do
+      list when is_list(list) ->
+        list
+
+      other ->
+        raise ArgumentError, "report #{key} must be a list, got: #{inspect(other)}"
+    end
+  end
+
+  defp fetch_report_summary!(report) do
+    case Map.fetch!(report, "summary") do
+      summary when is_map(summary) ->
+        summary
+
+      other ->
+        raise ArgumentError, "report summary must be a map, got: #{inspect(other)}"
+    end
+  end
+
+  defp validate_summary!(summary, expected_summary) do
+    metric_kinds = Site.kinds()
+    summary_keys = Map.keys(summary)
+    missing = metric_kinds -- summary_keys
+    unknown = summary_keys -- metric_kinds
+
+    if missing != [] do
+      raise ArgumentError, "report summary is missing metrics: #{inspect(missing)}"
+    end
+
+    if unknown != [] do
+      raise ArgumentError, "report summary contains unknown metrics: #{inspect(unknown)}"
+    end
+
+    Enum.each(metric_kinds, fn metric ->
+      validate_summary_entry!(
+        metric,
+        Map.fetch!(summary, metric),
+        Map.fetch!(expected_summary, metric)
+      )
+    end)
+  end
+
+  defp validate_summary_entry!(metric, entry, expected) when is_map(entry) do
+    keys = Map.keys(entry)
+    missing = @summary_keys -- keys
+    unknown = keys -- @summary_keys
+
+    if missing != [] or unknown != [] do
+      raise ArgumentError,
+            "invalid summary entry for #{metric}: missing keys #{inspect(missing)}, unknown keys #{inspect(unknown)}"
+    end
+
+    covered = entry["covered"]
+    total = entry["total"]
+    percent = entry["percent"]
+
+    unless is_integer(covered) and covered >= 0 and is_integer(total) and total >= 0 and
+             covered <= total do
+      raise ArgumentError,
+            "invalid summary entry for #{metric}: covered/total must be non-negative integers with covered <= total, got #{inspect({covered, total})}"
+    end
+
+    if covered != expected["covered"] or total != expected["total"] do
+      raise ArgumentError,
+            "report summary for #{metric} is inconsistent with sites: " <>
+              "summary=#{inspect(entry)}, sites=#{inspect(expected)}"
+    end
+
+    validate_summary_percent!(metric, percent, total, expected["percent"])
+  end
+
+  defp validate_summary_entry!(metric, entry, _expected) do
+    raise ArgumentError,
+          "invalid summary entry for #{metric}: expected a map, got: #{inspect(entry)}"
+  end
+
+  defp validate_summary_percent!(metric, percent, 0, _expected_percent) do
+    if is_nil(percent) do
+      :ok
+    else
+      raise ArgumentError,
+            "report summary for #{metric}: percent must be null for zero denominator, got: #{inspect(percent)}"
+    end
+  end
+
+  defp validate_summary_percent!(metric, percent, total, expected_percent) do
+    cond do
+      is_nil(percent) ->
+        raise ArgumentError,
+              "report summary for #{metric}: percent must be a number for total #{total}, got nil"
+
+      not is_number(percent) ->
+        raise ArgumentError,
+              "invalid summary percent for #{metric}: expected a number, got: #{inspect(percent)}"
+
+      abs(percent - expected_percent) >= 1.0e-9 ->
+        raise ArgumentError,
+              "report summary percent for #{metric} is inconsistent with sites: " <>
+                "summary=#{inspect(percent)}, sites=#{inspect(expected_percent)}"
+
+      true ->
+        :ok
     end
   end
 

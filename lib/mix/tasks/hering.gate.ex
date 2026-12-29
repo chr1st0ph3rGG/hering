@@ -15,8 +15,13 @@ defmodule Mix.Tasks.Hering.Gate do
       metrics that are not required
     * `--json PATH` - write the machine-readable gate result
 
-  Exit codes: `0` gate passed, `3` gate failed, other non-zero for usage and
-  infrastructure errors.
+  Exit codes: `0` gate passed, `3` gate failed, `1` for usage, invalid JSON,
+  invalid report or infrastructure errors. Reports are validated as canonical
+  schema-v1 reports before policy evaluation; summary-only or malformed
+  reports fail instead of producing a result. No result JSON or PASSED line
+  is written for invalid input (an existing file at `--json PATH` is removed
+  before processing, and consumers should still check the exit status and use
+  a fresh path).
   """
 
   use Mix.Task
@@ -47,11 +52,16 @@ defmodule Mix.Tasks.Hering.Gate do
       )
 
     report_path = opts[:report]
+    json_path = opts[:json]
 
     if invalid != [] or rest != [] or not is_binary(report_path) do
       Mix.raise(
         "usage: mix hering.gate --report FILE [--min-line PCT ...] [--allow-zero] [--json PATH]"
       )
+    end
+
+    if is_binary(json_path) do
+      _ = File.rm(json_path)
     end
 
     report = read_report!(report_path)
@@ -78,12 +88,12 @@ defmodule Mix.Tasks.Hering.Gate do
 
     case outcome do
       {:ok, result} ->
-        write_result(opts[:json], result)
+        write_result(json_path, result)
         print_result(result)
         :ok
 
       {:error, result} ->
-        write_result(opts[:json], result)
+        write_result(json_path, result)
         print_result(result)
         exit({:shutdown, 3})
     end

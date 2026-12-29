@@ -239,6 +239,34 @@ defmodule Hering.AgentIntegrationTest do
       assert output =~ "inconsistent with sites"
     end
 
+    test "missing or malformed inventory fails closed even with lenient policies" do
+      report = fixture_report("then")
+
+      lenient = %{
+        thresholds: %{"branch" => 10},
+        required: ["branch"],
+        strict_unsupported: false,
+        allow_zero_denominator: true
+      }
+
+      assert {:ok, _} = Gate.evaluate(report, lenient)
+
+      mutations = [
+        fn r -> Map.delete(r, "sites") end,
+        fn r -> Map.put(r, "sites", nil) end,
+        fn r -> Map.put(r, "sites", %{}) end,
+        fn r -> Map.put(r, "sites", "not a list") end,
+        fn r -> Map.delete(r, "unsupported") end,
+        fn r -> Map.delete(r, "excluded") end,
+        fn r -> Map.update!(r, "summary", &Map.delete(&1, "branch")) end
+      ]
+
+      for mutate <- mutations do
+        mutant = mutate.(report)
+        assert_raise ArgumentError, fn -> Gate.evaluate(mutant, lenient) end
+      end
+    end
+
     test "swapped-branch mutant is killed by outcome-specific uncovered evidence" do
       report = fixture_report("else")
       original_outcomes = uncovered_for(report, "branch", "then")
