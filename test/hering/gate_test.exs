@@ -8,8 +8,6 @@ defmodule Hering.GateTest do
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
   @metrics ~w(line statement function branch condition)
 
-  defp complete_completeness, do: Map.new(@metrics, &{&1, "complete"})
-
   defp report(metrics, unsupported \\ []) do
     sites =
       Enum.flat_map(metrics, fn {metric, {covered, total}} ->
@@ -442,8 +440,46 @@ defmodule Hering.GateTest do
 
   describe "mix hering.gate" do
     test "exits 0 on pass, 3 on gate failure and nonzero for usage errors" do
-      assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "short_eval")
-      report = Map.put(report, "completeness", complete_completeness())
+      source = """
+      defmodule HeringGateFixture do
+        def run(flag) do
+          helper(flag)
+
+          if flag do
+            :yes
+          else
+            :no
+          end
+        end
+
+        defp helper(value) do
+          _ = value
+          :ok
+        end
+
+        def unused(x) do
+          case x do
+            1 -> :one
+            2 -> :two
+          end
+        end
+      end
+      """
+
+      assert {:ok, report} =
+               (case Session.start_source(source, "test/fixtures/gate_fixture.ex") do
+                  {:ok, session} ->
+                    try do
+                      result = apply(session.module, :run, ["short_eval"])
+                      Session.finish(session, result)
+                    after
+                      Session.stop(session)
+                    end
+
+                  error ->
+                    error
+                end)
+
       report_path = tmp_path("report.json")
       :ok = Report.write(report, report_path)
 

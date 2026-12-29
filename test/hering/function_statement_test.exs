@@ -20,8 +20,6 @@ defmodule Hering.FunctionStatementTest do
     {"condition", 8, 8, "true"},
     {"condition", 12, 5, "false"},
     {"condition", 12, 5, "true"},
-    {"condition", 12, 14, "false"},
-    {"condition", 12, 14, "true"},
     {"function", 2, 3, nil},
     {"function", 3, 3, nil},
     {"function", 4, 3, nil},
@@ -69,14 +67,17 @@ defmodule Hering.FunctionStatementTest do
   test "inventory exposes a hand-authored deterministic site table for the fixture" do
     assert {:ok, inventory} = Instrumenter.inventory(@fixture_source, @fixture)
     assert Enum.sort(table(inventory)) == Enum.sort(@expected_sites)
-    assert length(table(inventory)) == 33
+    assert length(table(inventory)) == 31
     assert Enum.all?(inventory["sites"], &(&1["hits"] == 0))
 
     ids = Enum.map(inventory["sites"], & &1["id"])
     assert Enum.all?(ids, &is_binary/1)
     assert length(Enum.uniq(ids)) == length(ids)
 
-    assert inventory["unsupported"] == []
+    assert [%{"kind" => "condition", "line" => 12, "column" => 14, "reason" => reason}] =
+             inventory["unsupported"]
+
+    assert reason =~ "tail-position"
 
     assert {:ok, again} = Instrumenter.inventory(@fixture_source, @fixture)
     assert again == inventory
@@ -142,12 +143,9 @@ defmodule Hering.FunctionStatementTest do
       assert summary["statement"]["total"] == 9
       assert summary["line"]["total"] == 7
       assert summary["branch"]["total"] == 4
-      assert summary["condition"]["total"] == 6
+      assert summary["condition"]["total"] == 4
 
-      expected_condition_covered =
-        %{"then" => 1, "else" => 1, "short_skip" => 1, "short_eval" => 2}[scenario]
-
-      assert summary["condition"]["covered"] == expected_condition_covered
+      assert summary["condition"]["covered"] == 1
 
       for kind <- ~w(function statement line) do
         covered = Enum.count(report["sites"], &(&1["kind"] == kind and &1["hits"] > 0))

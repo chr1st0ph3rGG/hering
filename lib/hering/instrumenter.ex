@@ -100,7 +100,8 @@ defmodule Hering.Instrumenter do
         seen: %{},
         unsupported: [],
         context: Context.initial(ast, Keyword.get(opts, :module_index, %{})),
-        unknown_metrics: MapSet.new()
+        unknown_metrics: MapSet.new(),
+        tail: false
       }
 
       try do
@@ -295,9 +296,42 @@ defmodule Hering.Instrumenter do
   # `->` clauses: the left side holds patterns, guards or (in `cond`) a
   # condition expression; only the body is an instrumentable expression body.
   defp walk({:->, meta, [left, body]}, state) do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
     state = scan_guards(left, state)
-    {body, state} = walk_body(body, state)
-    {{:->, meta, [left, body]}, state}
+    {body, state} = walk_body(body, %{state | tail: tail?})
+    {{:->, meta, [left, body]}, %{state | tail: false}}
+  end
+
+  # Anonymous functions establish their own tail-call scope.
+  defp walk({:fn, meta, clauses}, state) when is_list(clauses) do
+    state = %{state | tail: false}
+
+    {clauses, state} =
+      Enum.map_reduce(clauses, state, fn clause, state ->
+        {clause, state} = walk(clause, %{state | tail: true})
+        {clause, %{state | tail: false}}
+      end)
+
+    {{:fn, meta, clauses}, state}
+  end
+
+  # Sequential expression blocks propagate the parent's tail position to their
+  # last expression; earlier expressions are not tail position.
+  defp walk({:__block__, meta, exprs}, state) when is_list(exprs) do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
+
+    {exprs, state} =
+      exprs
+      |> Enum.with_index()
+      |> Enum.map_reduce(state, fn {expr, index}, state ->
+        expr_tail? = index == length(exprs) - 1 and tail?
+        {expr, state} = walk(expr, %{state | tail: expr_tail?})
+        {expr, %{state | tail: false}}
+      end)
+
+    {{:__block__, meta, exprs}, state}
   end
 
   # `if cond, do: ..., else: ...`
@@ -381,13 +415,28 @@ defmodule Hering.Instrumenter do
 
   # strict Boolean `and` / `or`
   defp walk({op, meta, [left, right]}, state) when op in [:and, :or] do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
     {line, column} = location!(meta, Atom.to_string(op))
     {left_cond, state} = add_condition_sites(state, left)
-    {left, state} = walk(left, state)
-    {right_cond, state} = add_condition_sites(state, right)
-    {right, state} = walk(right, state)
+    {left, state} = walk(left, %{state | tail: false})
 
-    right = maybe_wrap_truthy(right, right_cond, line, column, state.token)
+    {right_cond, state} =
+      if tail? do
+        {nil, add_tail_condition_unavailable(state, right)}
+      else
+        add_condition_sites(state, right)
+      end
+
+    {right, state} = walk(right, %{state | tail: tail?})
+    state = %{state | tail: false}
+
+    right =
+      if tail? do
+        right
+      else
+        maybe_wrap_truthy(right, right_cond, line, column, state.token)
+      end
 
     {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
     {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
@@ -432,13 +481,28 @@ defmodule Hering.Instrumenter do
 
   # truthy `&&` / `||`
   defp walk({op, meta, [left, right]}, state) when op in [:&&, :||] do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
     {line, column} = location!(meta, Atom.to_string(op))
     {left_cond, state} = add_condition_sites(state, left)
-    {left, state} = walk(left, state)
-    {right_cond, state} = add_condition_sites(state, right)
-    {right, state} = walk(right, state)
+    {left, state} = walk(left, %{state | tail: false})
 
-    right = maybe_wrap_truthy(right, right_cond, line, column, state.token)
+    {right_cond, state} =
+      if tail? do
+        {nil, add_tail_condition_unavailable(state, right)}
+      else
+        add_condition_sites(state, right)
+      end
+
+    {right, state} = walk(right, %{state | tail: tail?})
+    state = %{state | tail: false}
+
+    right =
+      if tail? do
+        right
+      else
+        maybe_wrap_truthy(right, right_cond, line, column, state.token)
+      end
 
     {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
     {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
@@ -501,7 +565,9 @@ defmodule Hering.Instrumenter do
   # `case subject do pattern -> body ... end`: one branch site per clause,
   # hit when the clause is selected (its body entered).
   defp walk({:case, meta, [subject, [do: clauses]]}, state) when is_list(clauses) do
-    {subject, state} = walk(subject, state)
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
+    {subject, state} = walk(subject, %{state | tail: false})
 
     {clauses, state} =
       Enum.map_reduce(clauses, state, fn
@@ -509,7 +575,8 @@ defmodule Hering.Instrumenter do
           {line, column} = location!(clause_meta, "case clause")
           state = scan_guards(patterns, state)
           {clause_id, state} = add_site(state, "branch", line, column, "selected")
-          {body, state} = walk_body(body, state)
+          {body, state} = walk_body(body, %{state | tail: tail?})
+          state = %{state | tail: false}
 
           {{:->, clause_meta, [patterns, block(hit_call(state.token, clause_id), body)]}, state}
 
@@ -523,17 +590,22 @@ defmodule Hering.Instrumenter do
   # `cond do condition -> body ... end`: condition sites for atomic clause
   # conditions and one `selected` branch site per clause.
   defp walk({:cond, meta, [[do: clauses]]}, state) when is_list(clauses) do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
+
     {clauses, state} =
       Enum.map_reduce(clauses, state, fn
         {:->, clause_meta, [[condition], body]}, state ->
           {line, column} = location!(clause_meta, "cond clause")
+          state = %{state | tail: false}
           {cond_ids, state} = add_condition_sites(state, condition)
-          {condition, state} = walk(condition, state)
+          {condition, state} = walk(condition, %{state | tail: false})
 
           condition = maybe_wrap_truthy(condition, cond_ids, line, column, state.token)
 
           {clause_id, state} = add_site(state, "branch", line, column, "selected")
-          {body, state} = walk_body(body, state)
+          {body, state} = walk_body(body, %{state | tail: tail?})
+          state = %{state | tail: false}
 
           {{:->, clause_meta, [[condition], block(hit_call(state.token, clause_id), body)]},
            state}
@@ -608,11 +680,11 @@ defmodule Hering.Instrumenter do
       {body, state} =
         Enum.map_reduce(body, state, fn
           {:do, do_expr}, state ->
-            {do_expr, state} = walk_body(do_expr, state)
-            {{:do, block(hit_call(state.token, function_id), do_expr)}, state}
+            {do_expr, state} = walk_body(do_expr, %{state | tail: true})
+            {{:do, block(hit_call(state.token, function_id), do_expr)}, %{state | tail: false}}
 
           {key, value}, state ->
-            {value, state} = walk(value, state)
+            {value, state} = walk(value, %{state | tail: false})
             {{key, value}, state}
         end)
 
@@ -752,12 +824,16 @@ defmodule Hering.Instrumenter do
   defp walk(node, state), do: walk_generic(node, state)
 
   defp walk_kernel_if(meta, condition, clauses, state) do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
     {line, column} = location!(meta, "if")
     {cond_ids, state} = add_condition_sites(state, condition)
-    {condition, state} = walk(condition, state)
+    {condition, state} = walk(condition, %{state | tail: false})
 
-    {then_ast, state} = walk_branch(clauses, :do, state)
-    {else_ast, state} = walk_branch(clauses, :else, state)
+    {then_ast, state} = walk_branch(clauses, :do, %{state | tail: tail?})
+    state = %{state | tail: false}
+    {else_ast, state} = walk_branch(clauses, :else, %{state | tail: tail?})
+    state = %{state | tail: false}
 
     {then_id, state} = add_site(state, "branch", line, column, "then")
     {else_id, state} = add_site(state, "branch", line, column, "else")
@@ -788,12 +864,16 @@ defmodule Hering.Instrumenter do
   end
 
   defp walk_kernel_unless(meta, condition, clauses, state) do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
     {line, column} = location!(meta, "unless")
     {cond_ids, state} = add_condition_sites(state, condition)
-    {condition, state} = walk(condition, state)
+    {condition, state} = walk(condition, %{state | tail: false})
 
-    {do_ast, state} = walk_branch(clauses, :do, state)
-    {else_ast, state} = walk_branch(clauses, :else, state)
+    {do_ast, state} = walk_branch(clauses, :do, %{state | tail: tail?})
+    state = %{state | tail: false}
+    {else_ast, state} = walk_branch(clauses, :else, %{state | tail: tail?})
+    state = %{state | tail: false}
 
     {then_id, state} = add_site(state, "branch", line, column, "then")
     {else_id, state} = add_site(state, "branch", line, column, "else")
@@ -1013,25 +1093,32 @@ defmodule Hering.Instrumenter do
   end
 
   defp walk_generic({form, meta, args}, state) when is_list(args) do
+    state = %{state | tail: false}
     {form, state} = walk(form, state)
     {args, state} = walk_list(args, state)
     {{form, meta, args}, state}
   end
 
   defp walk_generic({left, right}, state) do
+    state = %{state | tail: false}
     {left, state} = walk(left, state)
     {right, state} = walk(right, state)
     {{left, right}, state}
   end
 
-  defp walk_generic(list, state) when is_list(list), do: walk_list(list, state)
+  defp walk_generic(list, state) when is_list(list) do
+    state = %{state | tail: false}
+    walk_list(list, state)
+  end
 
-  defp walk_generic(other, state), do: {other, state}
+  defp walk_generic(other, state), do: {other, %{state | tail: false}}
 
   defp walk_list(list, state) do
+    state = %{state | tail: false}
+
     {items, state} =
       Enum.reduce(list, {[], state}, fn item, {acc, state} ->
-        {item, state} = walk(item, state)
+        {item, state} = walk(item, %{state | tail: false})
         {[item | acc], state}
       end)
 
@@ -1042,29 +1129,42 @@ defmodule Hering.Instrumenter do
 
   defp walk_body({:__block__, meta, exprs}, state) when is_list(exprs) do
     {exprs, state} = walk_statement_list(exprs, state)
-    {{:__block__, meta, exprs}, state}
+    {{:__block__, meta, exprs}, %{state | tail: false}}
   end
 
-  defp walk_body(expr, state), do: walk_statement(expr, state)
+  defp walk_body(expr, state) do
+    {expr, state} = walk_statement(expr, state)
+    {expr, %{state | tail: false}}
+  end
 
   defp walk_statement_list(exprs, state) do
+    inherit_tail? = Map.get(state, :tail, false)
+    last_index = length(exprs) - 1
+    state = %{state | tail: false}
+
     {items, state} =
-      Enum.reduce(exprs, {[], state}, fn expr, {acc, state} ->
-        {expr, state} = walk_statement(expr, state)
-        {[expr | acc], state}
+      exprs
+      |> Enum.with_index()
+      |> Enum.reduce({[], state}, fn {expr, index}, {acc, state} ->
+        tail? = index == last_index and inherit_tail?
+        {expr, state} = walk_statement(expr, %{state | tail: tail?})
+        {[expr | acc], %{state | tail: false}}
       end)
 
     {Enum.reverse(items), state}
   end
 
   defp walk_statement(expr, state) do
+    tail? = Map.get(state, :tail, false)
+
     if statement_candidate?(expr) do
       {line, column} = statement_location!(expr)
       {statement_id, state} = add_site(state, "statement", line, column, nil)
-      {expr, state} = walk(expr, state)
-      {block(hit_call(state.token, statement_id), expr), state}
+      {expr, state} = walk(expr, %{state | tail: tail?})
+      {block(hit_call(state.token, statement_id), expr), %{state | tail: false}}
     else
-      walk(expr, state)
+      {expr, state} = walk(expr, %{state | tail: tail?})
+      {expr, %{state | tail: false}}
     end
   end
 
@@ -1161,6 +1261,22 @@ defmodule Hering.Instrumenter do
 
   defp branch_hits(branch_id, cond_ids, polarity, _token) do
     [left_cond_id(cond_ids, polarity), branch_id]
+  end
+
+  defp add_tail_condition_unavailable(state, operand) do
+    if boolean_operator?(operand) do
+      state
+    else
+      {line, column} = statement_location!(operand)
+
+      add_unsupported(
+        state,
+        "condition",
+        line,
+        column,
+        "tail-position condition result is not instrumented; reported unsupported"
+      )
+    end
   end
 
   # Wraps an evaluated truthy predicate so its truthiness outcome is

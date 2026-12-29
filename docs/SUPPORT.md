@@ -28,7 +28,7 @@ any unsupported entry exists and returns `{:error, {:unsupported, entries}}`.
 | `receive` (bodies) | statement, line, nested supported decisions | timeout and message selection match baseline |
 | `try/rescue/after` (bodies) | statement, line, nested supported decisions | values, rescued message, `after` side effects, thrown values match baseline |
 | piped/qualified `if`/`unless` (`flag |> if(...)`, `Kernel.if(...)`, `flag |> Kernel.if(...)`) | branch, condition, statements and lines in branches | baseline result and branch/condition hits | resolved before pipe expansion; alias-shadowed `Kernel` is treated as the aliased module's function/macro instead of the builtin |
-| tail recursion | function entry counts | 100000 self tail calls without stack growth |
+| tail recursion (direct, mutual, `and`/`or`/`&&`/`||`, nested `if`/`case`/`cond`, exceptions) | function entry, statement, line, branch, left/available conditions | 100000 calls with constant measured stack and bounded heap growth relative to baseline; returns, messages and raised/thrown/exited values match |
 | guard failures | bodies of clauses remain instrumented | guard fall-through and guard errors match baseline |
 | `defprotocol` / `defimpl` (including batch `for: [TypeA, TypeB]` implementations) | function, statement, line, branch, condition in implementation bodies | protocol declaration accepted without `:no_module_defined`; implementation modules named `Protocol.Type`; quoted `defimpl` templates are not collected as modules; regression tests in `test/hering/protocol_nested_module_test.exs` |
 | relative nested `defmodule` inside a module (e.g. `Plug.Conn.NotSentError`) | function, statement, line, branch, condition | module names resolve relative to the enclosing module instead of failing with `:module_missing_after_compile`; regression tests in `test/hering/protocol_nested_module_test.exs` |
@@ -48,6 +48,7 @@ any unsupported entry exists and returns `{:error, {:unsupported, entries}}`.
 | `use` macro directives | `branch` | `macro expansion` | option arguments are compile-time macro input and are not traversed or rewritten |
 | Compile-time/module-level decisions (`if`/`unless`/`case`/`cond`/`with`/`try`/`receive`/`for`/boolean operators in module bodies) | `branch` and `condition` | `compile-time/module-level` | runtime decision sites are not invented for module-level branches; nested `def` bodies are still instrumented normally |
 | Compound default argument expressions | `statement` | `default argument` | literal defaults are accepted silently; behaviour matches baseline |
+| Tail-position right operand condition of `and`/`or`/`&&`/`||` | `condition` | `tail-position` | left condition, branch `evaluated`/`skipped` and pre-call hits remain measured; evaluation and tail calls are left unchanged; condition completeness is `incomplete` and strict mode rejects it |
 
 Context resolution before instrumentation replaces the earlier global macro-name
 heuristic: local/public/private definitions (including default macro arities),
