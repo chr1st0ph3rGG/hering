@@ -595,6 +595,19 @@ defmodule Hering.Instrumenter do
     {{:defmodule, meta, [alias_ast, body]}, state}
   end
 
+  # Protocol definitions contain declarations only; implementations contain
+  # ordinary function definitions and are instrumented like module bodies.
+  defp walk({:defprotocol, meta, [alias_ast, body]}, state) when is_list(body) do
+    {body, state} = walk(body, state)
+    {{:defprotocol, meta, [alias_ast, body]}, state}
+  end
+
+  defp walk({:defimpl, meta, [proto_ast, opts, body]}, state)
+       when is_list(opts) and is_list(body) do
+    {body, state} = walk(body, state)
+    {{:defimpl, meta, [proto_ast, opts, body]}, state}
+  end
+
   # `try do ... rescue/catch/else/after ... end`: clause selection is not
   # instrumented; body statements and nested supported decisions still are.
   defp walk({:try, meta, [clauses]} = node, state) when is_list(clauses) do
@@ -1092,39 +1105,65 @@ defmodule Hering.Instrumenter do
 
   defp module_names(ast) do
     ast
-    |> collect_modules([])
+    |> collect_modules([], nil)
     |> Enum.reverse()
   end
 
-  defp collect_modules({:defmodule, _meta, [alias_ast, body]}, acc) do
-    acc = [alias_to_module(alias_ast) | acc]
-    collect_modules(body, acc)
+  defp collect_modules({:defmodule, _meta, [alias_ast, body]}, acc, parent) do
+    name = alias_to_module(alias_ast, parent)
+    acc = [name | acc]
+    collect_modules(body, acc, name)
   end
 
-  defp collect_modules({form, _meta, args}, acc) when is_list(args) do
-    acc = collect_modules(form, acc)
-    Enum.reduce(args, acc, &collect_modules/2)
+  defp collect_modules({:defprotocol, _meta, [alias_ast, body]}, acc, parent) do
+    name = alias_to_module(alias_ast, parent)
+    acc = [name | acc]
+    collect_modules(body, acc, name)
   end
 
-  defp collect_modules({left, right}, acc) do
-    acc = collect_modules(left, acc)
-    collect_modules(right, acc)
+  defp collect_modules({:defimpl, _meta, [proto_ast, opts, body]}, acc, parent) do
+    protocol = alias_to_module(proto_ast, parent)
+    types = opts |> Keyword.get(:for, []) |> List.wrap()
+
+    impl_modules =
+      Enum.map(types, fn type_ast ->
+        impl = Module.concat([protocol, alias_to_module(type_ast, parent)])
+        impl
+      end)
+
+    acc = Enum.reduce(impl_modules, acc, fn name, acc -> [name | acc] end)
+    collect_modules(body, acc, List.first(impl_modules))
   end
 
-  defp collect_modules(list, acc) when is_list(list) do
-    Enum.reduce(list, acc, &collect_modules/2)
+  defp collect_modules({form, _meta, args}, acc, parent) when is_list(args) do
+    acc = collect_modules(form, acc, parent)
+    Enum.reduce(args, acc, &collect_modules(&1, &2, parent))
   end
 
-  defp collect_modules(_other, acc), do: acc
-
-  defp alias_to_module({:__aliases__, _meta, parts}) do
-    parts
-    |> Enum.map(fn
-      {:__hering_literal__, _meta, [atom]} -> atom
-      part -> part
-    end)
-    |> Module.concat()
+  defp collect_modules({left, right}, acc, parent) do
+    acc = collect_modules(left, acc, parent)
+    collect_modules(right, acc, parent)
   end
 
-  defp alias_to_module(atom) when is_atom(atom), do: atom
+  defp collect_modules(list, acc, parent) when is_list(list) do
+    Enum.reduce(list, acc, &collect_modules(&1, &2, parent))
+  end
+
+  defp collect_modules(_other, acc, _parent), do: acc
+
+  defp alias_to_module({:__aliases__, _meta, parts}, parent) do
+    parts =
+      Enum.map(parts, fn
+        {:__hering_literal__, _meta, [atom]} -> atom
+        part -> part
+      end)
+
+    cond do
+      parent == nil -> Module.concat(parts)
+      List.first(parts) == :"Elixir" -> Module.concat(parts)
+      true -> Module.concat([parent | parts])
+    end
+  end
+
+  defp alias_to_module(atom, _parent) when is_atom(atom), do: atom
 end
