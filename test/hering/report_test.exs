@@ -255,4 +255,271 @@ defmodule Hering.ReportTest do
 
     assert {:error, _} = Report.write(report, Path.join([dir, "missing", "report.json"]))
   end
+
+  defp valid_report do
+    sites = [
+      site(%{"id" => "b1", "outcome" => "then", "hits" => 1}),
+      site(%{"id" => "b2", "outcome" => "else", "hits" => 0})
+    ]
+
+    Report.build([@demo_file], sites, [], [])
+  end
+
+  defp assert_invalid_report(report, message) do
+    assert_raise ArgumentError, message, fn -> Report.validate!(report) end
+  end
+
+  describe "validate!/1 canonical report" do
+    test "accepts canonical reports, normalizes order and preserves optional result" do
+      report = valid_report()
+
+      assert Report.validate!(report) == report
+
+      with_result = Map.put(report, "result", %{"scenario" => "then", "value" => nil})
+      assert Report.validate!(with_result) == with_result
+
+      empty = Report.build([@demo_file], [], [], [])
+      assert Report.validate!(empty) == empty
+
+      assert Enum.all?(empty["summary"], fn {_kind, entry} ->
+               entry["total"] == 0 and entry["percent"] == nil
+             end)
+
+      unsorted = Map.put(report, "sites", Enum.reverse(report["sites"]))
+      assert Report.validate!(unsorted) == report
+
+      metadata = [
+        %{
+          "file" => "lib/demo.ex",
+          "line" => 2,
+          "column" => 3,
+          "kind" => "condition",
+          "reason" => "guard"
+        },
+        %{
+          "file" => "lib/demo.ex",
+          "line" => 1,
+          "column" => 1,
+          "kind" => "branch",
+          "reason" => "macro"
+        }
+      ]
+
+      with_metadata =
+        report
+        |> Map.put("unsupported", Enum.reverse(metadata))
+        |> Map.put("excluded", Enum.reverse(metadata))
+
+      canonical_metadata =
+        Enum.sort_by(metadata, &{&1["file"], &1["line"], &1["column"], &1["kind"], &1["reason"]})
+
+      assert Report.validate!(with_metadata) ==
+               report
+               |> Map.put("unsupported", canonical_metadata)
+               |> Map.put("excluded", canonical_metadata)
+    end
+
+    test "rejects non-maps and missing or invalid top-level fields" do
+      report = valid_report()
+
+      for bad <- [nil, [], "report", 1, true] do
+        assert_raise ArgumentError, ~r/expected a map|invalid report/i, fn ->
+          Report.validate!(bad)
+        end
+      end
+
+      assert_invalid_report(Map.delete(report, "schema_version"), ~r/schema_version/i)
+
+      for bad <- [2, 0, "1", 1.0, nil, true] do
+        assert_invalid_report(Map.put(report, "schema_version", bad), ~r/schema/i)
+      end
+
+      for key <- ~w(files sites unsupported excluded summary) do
+        assert_invalid_report(Map.delete(report, key), ~r/#{key}/i)
+      end
+
+      for {key, bad_values} <- [
+            {"files", [nil, %{}, "lib"]},
+            {"sites", [nil, %{}, "not a list"]},
+            {"unsupported", [nil, %{}, "x"]},
+            {"excluded", [nil, %{}, "x"]},
+            {"summary", [nil, [], "x"]}
+          ],
+          bad <- bad_values do
+        assert_invalid_report(Map.put(report, key, bad), ~r/#{key}/i)
+      end
+
+      assert_invalid_report(Map.put(report, "extra", 1), ~r/unknown/i)
+      assert_invalid_report(Map.put(report, "result", true) |> Map.delete("files"), ~r/files/i)
+
+      atom_keys =
+        report
+        |> Map.new(fn {key, value} -> {String.to_atom(key), value} end)
+
+      assert Report.validate!(atom_keys) == report
+    end
+
+    test "rejects invalid inventory, duplicates, references and metadata" do
+      base = valid_report()
+
+      duplicate_sites = Map.update!(base, "sites", fn sites -> sites ++ [List.first(sites)] end)
+      assert_invalid_report(duplicate_sites, ~r/duplicate site id/i)
+
+      duplicate_files = Map.put(base, "files", base["files"] ++ base["files"])
+      assert_invalid_report(duplicate_files, ~r/duplicate file/i)
+
+      unknown_site_file = put_in(base, ["sites", Access.at(0), "file"], "lib/other.ex")
+      assert_invalid_report(unknown_site_file, ~r/unknown file/i)
+
+      location = %{
+        "file" => "lib/missing.ex",
+        "line" => 1,
+        "column" => 1,
+        "kind" => "condition",
+        "reason" => "guard"
+      }
+
+      assert_invalid_report(Map.put(base, "unsupported", [location]), ~r/unknown file/i)
+      assert_invalid_report(Map.put(base, "excluded", [location]), ~r/unknown file/i)
+
+      for {field, bad} <- [
+            {"id", ""},
+            {"id", 1},
+            {"file", "../outside.ex"},
+            {"file", "/abs/demo.ex"},
+            {"file", "lib\\demo.ex"},
+            {"line", 0},
+            {"line", "3"},
+            {"line", 1.0},
+            {"column", -1},
+            {"column", 2.0},
+            {"kind", "unknown"},
+            {"outcome", ""},
+            {"outcome", 1},
+            {"hits", nil},
+            {"hits", -1},
+            {"hits", 1.0},
+            {"hits", "1"},
+            {"hits", true}
+          ] do
+        mutated = put_in(base, ["sites", Access.at(0), field], bad)
+        assert_invalid_report(mutated, ~r/site/i)
+      end
+
+      assert_invalid_report(
+        update_in(base, ["sites"], fn [first | rest] -> [Map.delete(first, "hits") | rest] end),
+        ~r/site/i
+      )
+
+      assert_invalid_report(
+        update_in(base, ["sites"], fn [first | rest] -> [Map.put(first, "extra", 1) | rest] end),
+        ~r/site/i
+      )
+
+      for bad_file <- [
+            %{"path" => "/abs.ex", "sha256" => String.duplicate("a", 64)},
+            %{"path" => "lib/demo.ex", "sha256" => "not-a-hash"},
+            %{"path" => "lib/demo.ex", "sha256" => String.duplicate("A", 64)},
+            %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64), "extra" => 1},
+            %{"path" => "lib/demo.ex"},
+            "not a file"
+          ] do
+        assert_invalid_report(Map.put(base, "files", [bad_file]), ~r/file/i)
+      end
+
+      for field <- ~w(file line column kind reason) do
+        bad_location = Map.delete(location, field)
+        assert_invalid_report(Map.put(base, "unsupported", [bad_location]), ~r/unsupported/i)
+      end
+
+      assert_invalid_report(
+        Map.put(base, "excluded", [
+          Map.put(location, "file", "lib/demo.ex") |> Map.delete("reason")
+        ]),
+        ~r/excluded/i
+      )
+
+      assert_invalid_report(
+        Map.put(base, "excluded", [
+          Map.put(location, "file", "lib/demo.ex") |> Map.put("reason", "")
+        ]),
+        ~r/excluded/i
+      )
+
+      assert_invalid_report(Map.put(base, "unsupported", ["not a map"]), ~r/unsupported/i)
+      assert_invalid_report(Map.put(base, "excluded", [nil]), ~r/excluded/i)
+    end
+
+    test "rejects missing, unknown, malformed and inconsistent summaries" do
+      base = valid_report()
+
+      for metric <- ~w(line statement function branch condition) do
+        mutated =
+          update_in(base, ["summary"], fn summary -> Map.delete(summary, metric) end)
+
+        assert_invalid_report(mutated, ~r/summary/i)
+      end
+
+      unknown_metric =
+        put_in(base, ["summary", "mcdc"], %{"covered" => 0, "total" => 0, "percent" => nil})
+
+      assert_invalid_report(unknown_metric, ~r/unknown metric/i)
+
+      for bad_entry <- [nil, 50, "branch", [], %{}] do
+        mutated = put_in(base, ["summary", "branch"], bad_entry)
+        assert_invalid_report(mutated, ~r/summary/i)
+      end
+
+      for key <- ~w(covered total percent) do
+        mutated = update_in(base, ["summary", "branch"], &Map.delete(&1, key))
+        assert_invalid_report(mutated, ~r/summary/i)
+      end
+
+      extra =
+        update_in(base, ["summary", "branch"], &Map.put(&1, "extra", 1))
+
+      assert_invalid_report(extra, ~r/summary/i)
+
+      for {key, bad} <- [
+            {"total", 2.0},
+            {"total", "2"},
+            {"total", -1},
+            {"total", nil},
+            {"total", true},
+            {"covered", 3},
+            {"covered", -1},
+            {"covered", "1"},
+            {"covered", 1.0},
+            {"percent", "50"},
+            {"percent", 50.001},
+            {"percent", nil}
+          ] do
+        mutated = put_in(base, ["summary", "branch", key], bad)
+        assert_invalid_report(mutated, ~r/summary/i)
+      end
+
+      wrong_covered =
+        put_in(base, ["summary", "branch"], %{"covered" => 0, "total" => 2, "percent" => 0.0})
+
+      assert_invalid_report(wrong_covered, ~r/inconsistent with sites/i)
+
+      wrong_total =
+        put_in(base, ["summary", "branch"], %{"covered" => 1, "total" => 1, "percent" => 100.0})
+
+      assert_invalid_report(wrong_total, ~r/inconsistent with sites/i)
+
+      zero_with_percent =
+        put_in(base, ["summary", "line"], %{"covered" => 0, "total" => 0, "percent" => 0.0})
+
+      assert_invalid_report(zero_with_percent, ~r/summary|percent|null/i)
+
+      empty_sites_with_claims = Map.put(base, "sites", [])
+      assert_invalid_report(empty_sites_with_claims, ~r/inconsistent with sites/i)
+
+      zero_claims_negative_total =
+        put_in(base, ["summary", "line"], %{"covered" => 1, "total" => 0, "percent" => 100.0})
+
+      assert_invalid_report(zero_claims_negative_total, ~r/summary/i)
+    end
+  end
 end

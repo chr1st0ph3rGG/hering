@@ -22,47 +22,40 @@ defmodule Hering.Gate do
       names, or a map of metric name to boolean. Without permission a
       required or thresholded metric with zero eligible sites fails.
 
+  The report is validated through `Hering.Report.validate!/1` before any
+  threshold or policy evaluation; malformed or summary-only reports raise
+  `ArgumentError` instead of being silently accepted.
+
   `evaluate/2` returns `{:ok, result}` when all checks pass and
   `{:error, result}` on gate failure. `result` is a machine-readable map with
   `"passed"`, `"failures"`, `"metrics"` and `"unsupported"`. Invalid report or
   policy metadata raises `ArgumentError`.
   """
 
+  alias Hering.Report
+
   @metric_kinds ~w(line statement function branch condition)
 
   @spec evaluate(map(), map() | keyword()) :: {:ok, map()} | {:error, map()}
-  def evaluate(report, policy) when is_map(report) do
+  def evaluate(report, policy) do
+    report = Report.validate!(report)
     policy = normalize_policy(policy)
-    summary = fetch_summary!(report)
-    unsupported = fetch_unsupported!(report)
-    validate_summary_against_sites!(report, summary)
+    summary = report["summary"]
+    unsupported = report["unsupported"]
 
     required = MapSet.new(policy.required ++ Map.keys(policy.thresholds))
 
     unsupported_counts =
       Enum.reduce(unsupported, %{}, fn entry, acc ->
-        kind = entry["kind"]
-        Map.update(acc, kind, 1, &(&1 + 1))
+        Map.update(acc, entry["kind"], 1, &(&1 + 1))
       end)
 
-    metrics =
-      summary
-      |> Map.keys()
-      |> Kernel.++(MapSet.to_list(required))
-      |> Kernel.++(Map.keys(policy.thresholds))
-      |> Kernel.++(Map.keys(unsupported_counts))
-
-    metrics =
-      @metric_kinds
-      |> Enum.filter(&(&1 in metrics))
-      |> Kernel.++(Enum.reject(Enum.uniq(metrics), &(&1 in @metric_kinds)))
-
     {metric_results, failures} =
-      Enum.reduce(metrics, {%{}, []}, fn metric, {results, failures} ->
+      Enum.reduce(@metric_kinds, {%{}, []}, fn metric, {results, failures} ->
         {result, metric_failures} =
           evaluate_metric(
             metric,
-            summary,
+            Map.fetch!(summary, metric),
             unsupported_counts,
             MapSet.member?(required, metric),
             Map.get(policy.thresholds, metric),
@@ -84,34 +77,24 @@ defmodule Hering.Gate do
     if passed?, do: {:ok, result}, else: {:error, result}
   end
 
-  defp evaluate_metric(metric, summary, unsupported_counts, required?, threshold, policy) do
-    entry = Map.get(summary, metric)
+  defp evaluate_metric(metric, entry, unsupported_counts, required?, threshold, policy) do
+    covered = entry["covered"]
+    total = entry["total"]
+    percent = entry["percent"]
     unsupported_count = Map.get(unsupported_counts, metric, 0)
     checked? = required? or not is_nil(threshold)
     threshold_rational = if is_nil(threshold), do: nil, else: parse_threshold(threshold)
 
-    {covered, total, percent} =
-      case entry do
-        nil -> {nil, nil, nil}
-        _ -> summary_counts(metric, entry)
-      end
-
     {reasons, passed?} =
       cond do
-        required? and is_nil(entry) ->
+        (required? or not is_nil(threshold)) and unsupported_count > 0 ->
           {["incomplete_metric"], false}
 
+        policy.strict_unsupported and unsupported_count > 0 ->
+          {["unsupported_coverage"], false}
+
         true ->
-          cond do
-            (required? or not is_nil(threshold)) and unsupported_count > 0 ->
-              {["incomplete_metric"], false}
-
-            policy.strict_unsupported and unsupported_count > 0 ->
-              {["unsupported_coverage"], false}
-
-            true ->
-              check_counts(metric, covered, total, threshold_rational, checked?, policy)
-          end
+          check_counts(metric, covered, total, threshold_rational, checked?, policy)
       end
 
     result = %{
@@ -156,143 +139,6 @@ defmodule Hering.Gate do
 
   defp meets_threshold?(covered, total, {numerator, denominator}) do
     covered * 100 * denominator >= total * numerator
-  end
-
-  defp summary_counts(metric, entry) when is_map(entry) do
-    covered = Map.get(entry, "covered")
-    total = Map.get(entry, "total")
-
-    unless is_integer(covered) and covered >= 0 and is_integer(total) and total >= 0 and
-             covered <= total do
-      raise ArgumentError, "invalid summary entry for #{metric}: #{inspect(entry)}"
-    end
-
-    percent = if total == 0, do: nil, else: covered * 100 / total
-    {covered, total, percent}
-  end
-
-  defp summary_counts(metric, entry) do
-    raise ArgumentError, "invalid summary entry for #{metric}: #{inspect(entry)}"
-  end
-
-  defp fetch_summary!(report) do
-    case Map.get(report, "summary") do
-      summary when is_map(summary) -> summary
-      other -> raise ArgumentError, "report summary must be a map, got: #{inspect(other)}"
-    end
-  end
-
-  defp fetch_unsupported!(report) do
-    case Map.get(report, "unsupported", []) do
-      unsupported when is_list(unsupported) ->
-        Enum.each(unsupported, fn entry ->
-          unless is_map(entry) and is_binary(entry["kind"]) do
-            raise ArgumentError, "invalid unsupported entry: #{inspect(entry)}"
-          end
-        end)
-
-        unsupported
-
-      other ->
-        raise ArgumentError, "report unsupported must be a list, got: #{inspect(other)}"
-    end
-  end
-
-  # When the report carries its canonical site inventory, the derived summary
-  # must agree with it. This kills reports with a fabricated denominator or
-  # altered hit totals before any threshold comparison runs.
-  defp validate_summary_against_sites!(report, summary) do
-    case Map.fetch(report, "sites") do
-      {:ok, sites} when is_list(sites) ->
-        computed = summarize_sites!(sites)
-
-        Enum.each(summary, fn {metric, entry} ->
-          case Map.fetch(computed, metric) do
-            {:ok, expected} ->
-              validate_summary_entry!(metric, entry, expected)
-
-            :error ->
-              raise ArgumentError,
-                    "report summary contains unknown metric #{inspect(metric)}"
-          end
-        end)
-
-        Enum.each(computed, fn {metric, expected} ->
-          if expected["total"] > 0 and not Map.has_key?(summary, metric) do
-            raise ArgumentError,
-                  "report summary is missing metric #{inspect(metric)} present in sites"
-          end
-        end)
-
-      _other ->
-        :ok
-    end
-  end
-
-  defp validate_summary_entry!(metric, entry, expected) when is_map(entry) do
-    covered = Map.get(entry, "covered")
-    total = Map.get(entry, "total")
-
-    unless covered == expected["covered"] and total == expected["total"] do
-      raise ArgumentError,
-            "report summary for #{metric} is inconsistent with sites: " <>
-              "summary=#{inspect(entry)}, sites=#{inspect(expected)}"
-    end
-
-    case Map.fetch(entry, "percent") do
-      {:ok, percent} ->
-        expected_percent = expected["percent"]
-
-        same? =
-          cond do
-            is_nil(percent) or is_nil(expected_percent) ->
-              is_nil(percent) and is_nil(expected_percent)
-
-            is_number(percent) and is_number(expected_percent) ->
-              abs(percent - expected_percent) < 1.0e-9
-
-            true ->
-              false
-          end
-
-        unless same? do
-          raise ArgumentError,
-                "report summary percent for #{metric} is inconsistent with sites"
-        end
-
-      :error ->
-        :ok
-    end
-  end
-
-  defp validate_summary_entry!(metric, entry, _expected) do
-    raise ArgumentError, "invalid summary entry for #{metric}: #{inspect(entry)}"
-  end
-
-  defp summarize_sites!(sites) do
-    counts =
-      Enum.reduce(sites, Map.new(@metric_kinds, &{&1, {0, 0}}), fn site, acc ->
-        case site do
-          %{"kind" => kind, "hits" => hits}
-          when is_binary(kind) and is_integer(hits) and hits >= 0 ->
-            unless kind in @metric_kinds do
-              raise ArgumentError, "invalid site kind in report sites: #{inspect(kind)}"
-            end
-
-            {covered, total} = Map.fetch!(acc, kind)
-            covered = if hits > 0, do: covered + 1, else: covered
-            Map.put(acc, kind, {covered, total + 1})
-
-          other ->
-            raise ArgumentError, "invalid site entry in report: #{inspect(other)}"
-        end
-      end)
-
-    Map.new(@metric_kinds, fn kind ->
-      {covered, total} = Map.fetch!(counts, kind)
-      percent = if total == 0, do: nil, else: covered * 100 / total
-      {kind, %{"covered" => covered, "total" => total, "percent" => percent}}
-    end)
   end
 
   defp normalize_policy(policy) when is_list(policy) do

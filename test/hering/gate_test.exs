@@ -5,15 +5,34 @@ defmodule Hering.GateTest do
   alias Hering.Export.Cobertura
   alias Hering.Export.Lcov
 
-  defp report(metrics, unsupported \\ []) do
-    summary =
-      Map.new(metrics, fn {metric, {covered, total}} ->
-        percent = if total == 0, do: nil, else: covered * 100 / total
+  @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
 
-        {to_string(metric), %{"covered" => covered, "total" => total, "percent" => percent}}
+  defp report(metrics, unsupported \\ []) do
+    sites =
+      Enum.flat_map(metrics, fn {metric, {covered, total}} ->
+        metric = to_string(metric)
+
+        if total > 0 do
+          for index <- 1..total do
+            outcome =
+              if metric in ["branch", "condition"], do: "#{metric}_#{index}", else: nil
+
+            %{
+              "id" => "#{metric}:#{index}",
+              "file" => "lib/demo.ex",
+              "line" => index,
+              "column" => 1,
+              "kind" => metric,
+              "outcome" => outcome,
+              "hits" => if(index <= covered, do: 1, else: 0)
+            }
+          end
+        else
+          []
+        end
       end)
 
-    %{"schema_version" => 1, "summary" => summary, "unsupported" => unsupported}
+    Report.build([@demo_file], sites, unsupported, [])
   end
 
   defp unsupported_entry(kind) do
@@ -91,12 +110,27 @@ defmodule Hering.GateTest do
   end
 
   describe "completeness and unsupported coverage" do
-    test "missing required metric fails as incomplete" do
-      assert {:error, result} =
-               Gate.evaluate(report(%{"line" => {10, 10}}), %{required: ["branch"]})
+    test "missing summary metric is rejected as an invalid report" do
+      report =
+        report(%{"branch" => {1, 1}})
+        |> update_in(["summary"], &Map.delete(&1, "branch"))
 
-      assert [%{"metric" => "branch", "reason" => "incomplete_metric"}] = result["failures"]
+      assert_raise ArgumentError, ~r/summary/i, fn ->
+        Gate.evaluate(report, %{required: ["branch"]})
+      end
+    end
+
+    test "valid required metric with zero denominator fails unless explicitly allowed" do
+      empty = report(%{})
+
+      assert {:error, result} = Gate.evaluate(empty, %{required: ["branch"]})
+      assert [%{"metric" => "branch", "reason" => "zero_denominator"}] = result["failures"]
       refute result["metrics"]["branch"]["passed"]
+
+      assert {:ok, result} =
+               Gate.evaluate(empty, %{required: ["branch"], allow_zero_denominator: true})
+
+      assert result["passed"]
     end
 
     test "required metric with unsupported locations is incomplete" do
@@ -166,6 +200,80 @@ defmodule Hering.GateTest do
     end
   end
 
+  describe "fail-closed report validation" do
+    test "rejects malformed or missing inventory regardless of lenient policy" do
+      base = report(%{"branch" => {1, 1}})
+      policy = %{thresholds: %{"branch" => 95}, required: ["branch"]}
+      assert {:ok, _} = Gate.evaluate(base, policy)
+
+      lenient = %{
+        thresholds: %{"branch" => 95},
+        required: ["branch"],
+        strict_unsupported: false,
+        allow_zero_denominator: true
+      }
+
+      mutations = [
+        fn r -> Map.delete(r, "sites") end,
+        fn r -> Map.put(r, "sites", nil) end,
+        fn r -> Map.put(r, "sites", %{}) end,
+        fn r -> Map.put(r, "sites", "not a list") end,
+        fn r -> Map.delete(r, "unsupported") end,
+        fn r -> Map.put(r, "unsupported", nil) end,
+        fn r -> Map.delete(r, "excluded") end,
+        fn r -> Map.put(r, "excluded", %{}) end,
+        fn r -> Map.update!(r, "summary", &Map.delete(&1, "branch")) end,
+        fn r -> put_in(r, ["summary", "branch", "total"], 99) end,
+        fn r -> put_in(r, ["summary", "branch", "covered"], 0) end,
+        fn r -> put_in(r, ["summary", "branch", "percent"], 99.0) end,
+        fn r -> Map.delete(r, "schema_version") end,
+        fn r -> Map.put(r, "schema_version", 2) end
+      ]
+
+      for mutate <- mutations do
+        mutant = mutate.(base)
+
+        assert_raise ArgumentError, fn -> Gate.evaluate(mutant, policy) end
+        assert_raise ArgumentError, fn -> Gate.evaluate(mutant, lenient) end
+      end
+
+      duplicate = Map.update!(base, "sites", fn sites -> sites ++ [hd(sites)] end)
+
+      assert_raise ArgumentError, ~r/duplicate site id/i, fn ->
+        Gate.evaluate(duplicate, policy)
+      end
+
+      invented =
+        Map.update!(base, "sites", fn sites ->
+          Enum.map(sites, fn site -> Map.put(site, "hits", 0) end)
+        end)
+        |> Map.update!("summary", fn summary ->
+          Map.put(summary, "branch", %{"covered" => 1, "total" => 1, "percent" => 100.0})
+        end)
+
+      assert_raise ArgumentError, ~r/inconsistent with sites/i, fn ->
+        Gate.evaluate(invented, policy)
+      end
+    end
+
+    test "valid half-covered report is a gate failure, valid fully covered report passes" do
+      half = report(%{"branch" => {1, 2}})
+
+      assert {:error, result} =
+               Gate.evaluate(half, %{thresholds: %{"branch" => 95}, required: ["branch"]})
+
+      refute result["passed"]
+      assert [%{"metric" => "branch", "reason" => "threshold_not_met"}] = result["failures"]
+
+      covered = report(%{"branch" => {2, 2}})
+
+      assert {:ok, result} =
+               Gate.evaluate(covered, %{thresholds: %{"branch" => 95}, required: ["branch"]})
+
+      assert result["passed"]
+    end
+  end
+
   describe "validation" do
     test "invalid policies and report entries raise ArgumentError" do
       input = report(%{"branch" => {1, 1}})
@@ -182,15 +290,20 @@ defmodule Hering.GateTest do
         Gate.evaluate(input, %{allow_zero_denominator: :maybe})
       end
 
-      assert_raise ArgumentError, ~r/invalid summary/i, fn ->
-        Gate.evaluate(
-          %{"summary" => %{"branch" => %{"covered" => 2, "total" => 1}}},
-          %{required: ["branch"]}
-        )
+      malformed_summary =
+        input
+        |> put_in(["summary", "branch"], %{"covered" => 2, "total" => 1, "percent" => 200.0})
+
+      assert_raise ArgumentError, ~r/summary/i, fn ->
+        Gate.evaluate(malformed_summary, %{required: ["branch"]})
       end
 
       assert_raise ArgumentError, ~r/summary/i, fn ->
         Gate.evaluate(%{}, %{required: ["branch"]})
+      end
+
+      assert_raise ArgumentError, ~r/expected a map|invalid report/i, fn ->
+        Gate.evaluate(nil, %{required: ["branch"]})
       end
     end
   end
@@ -332,14 +445,42 @@ defmodule Hering.GateTest do
       assert output =~ "threshold_not_met"
 
       {output, status} = mix_gate([])
-      assert status != 0
-      assert status != 3
+      assert status == 1
       assert output =~ "usage:"
 
       {output, status} = mix_gate(["--report", tmp_path("missing.json")])
-      assert status != 0
-      assert status != 3
+      assert status == 1
       assert output =~ "could not read report"
+    end
+
+    test "malformed reports exit 1 without PASSED output or stale JSON result" do
+      assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "short_eval")
+
+      mutants = [
+        Map.delete(report, "sites"),
+        Map.put(report, "sites", nil),
+        Map.put(report, "sites", %{}),
+        Map.put(report, "sites", "not a list"),
+        update_in(report, ["summary"], &Map.delete(&1, "branch")),
+        put_in(report, ["summary", "branch", "total"], 999),
+        put_in(report, ["summary", "branch", "percent"], 99.0),
+        Map.delete(report, "unsupported"),
+        Map.delete(report, "excluded"),
+        Map.delete(report, "schema_version")
+      ]
+
+      for {mutant, index} <- Enum.with_index(mutants) do
+        report_path = tmp_path("mutant_#{index}.json")
+        File.write!(report_path, JSON.encode!(mutant))
+        json_out = tmp_path("gate_#{index}.json")
+        File.write!(json_out, JSON.encode!(%{"passed" => true}))
+
+        {output, status} = mix_gate(["--report", report_path, "--json", json_out])
+
+        assert status == 1, "mutant #{index}: #{output}"
+        refute output =~ "Hering gate PASSED"
+        refute File.exists?(json_out), "mutant #{index} left a machine-readable gate result"
+      end
     end
   end
 

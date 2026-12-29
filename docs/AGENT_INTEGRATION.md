@@ -93,6 +93,36 @@ threshold as exact rationals.
    `allow_zero_denominator` boolean/list/map) permits it. `--no-strict-unsupported`
    disables failing on unsupported entries for metrics that are not required.
 
+### Report validation (mandatory)
+
+Every gate input is validated through `Hering.Report.validate!/1` before any
+policy arithmetic:
+
+- all schema-v1 top-level fields are required (`schema_version`, `files`,
+  `sites`, `unsupported`, `excluded`, `summary`); the optional adapter
+  `"result"` key is preserved but never used as coverage evidence;
+- `files`/`sites`/`unsupported`/`excluded` must be lists and are validated
+  through the same canonical metadata rules as `Report.build/4` (duplicate
+  IDs/paths, paths, hashes, coordinates, kinds, outcomes, integer hits and
+  reasons are all checked);
+- the summary must contain exactly all five standard metrics with
+  `covered`/`total`/`percent`; counts must be non-negative integers with
+  `covered <= total`, must agree exactly with the recomputed site inventory,
+  percentages must agree within `1.0e-9`, and zero denominators require
+  `null` percentages;
+- missing, malformed or inconsistent reports raise `ArgumentError`. This is a
+  breaking change: summary-only maps are no longer accepted by
+  `Hering.Gate.evaluate/2` or `mix hering.gate`. For the CLI, invalid input
+  exits `1` (distinct from gate failure `3` and pass `0`), prints no PASSED
+  line and writes no result JSON; an existing file passed via `--json PATH` is
+  removed before processing. Consumers must check the exit status and use a
+  fresh output path rather than trusting an old file.
+
+Trust boundary: this validates integrity and completeness of the supplied
+JSON. It is not a cryptographic proof that a report came from an honest
+execution: a coherent forged inventory or an undetected compiler expansion
+cannot be disproved by validating JSON alone.
+
 4. Shards and changed-line gates:
 
    - `Hering.Merge.merge/1` sums raw hit counts from compatible shard reports
