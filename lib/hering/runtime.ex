@@ -18,21 +18,35 @@ defmodule Hering.Runtime do
   @type t :: %__MODULE__{token: String.t(), table: :ets.tid()}
 
   @doc """
+  Generates an opaque run token suitable for embedding in instrumented code.
+  """
+  @spec new_token() :: String.t()
+  def new_token do
+    "hr_" <>
+      Integer.to_string(System.unique_integer([:positive, :monotonic])) <>
+      "_" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
+  end
+
+  @doc """
   Starts a new isolated run for the given site IDs.
 
   The inventory contains every ID with a zero counter. Duplicate or invalid
   IDs raise `ArgumentError`.
+
+  The optional `:token` is used by the instrumenter, which embeds the token in
+  the compiled code before the run exists. Tokens must be non-empty binaries
+  and must not collide with an active run.
   """
-  @spec start([String.t()]) :: {:ok, t()}
-  def start(site_ids) when is_list(site_ids) do
+  @spec start([String.t()], keyword()) :: {:ok, t()}
+  def start(site_ids, opts \\ []) when is_list(site_ids) and is_list(opts) do
     ensure_registry()
     cleanup_stale_registry_entries()
     validate_ids!(site_ids)
+    token = validate_token!(Keyword.get(opts, :token) || new_token())
 
-    token =
-      "hr_" <>
-        Integer.to_string(System.unique_integer([:positive, :monotonic])) <>
-        "_" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
+    if :ets.member(@registry, token) do
+      raise ArgumentError, "duplicate runtime token"
+    end
 
     table =
       :ets.new(:hering_hits, [
@@ -124,6 +138,12 @@ defmodule Hering.Runtime do
         [] -> :error
       end
     end
+  end
+
+  defp validate_token!(token) when is_binary(token) and token != "", do: token
+
+  defp validate_token!(token) do
+    raise ArgumentError, "invalid runtime token: #{inspect(token)}"
   end
 
   defp validate_ids!(ids) do
