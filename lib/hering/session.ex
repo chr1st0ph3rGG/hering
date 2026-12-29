@@ -7,6 +7,11 @@ defmodule Hering.Session do
   scenario string and returns the canonical report including the semantic
   `result`. The instrumented module is purged and its runtime stopped after
   the run; no project source file or production build artifact is touched.
+
+  These fixture APIs compile and load modules in the caller VM. They are
+  intended for single-fixture contract and fidelity tests; they do not provide
+  the disposable-BEAM isolation of standalone `mix hering` and must not be
+  used for concurrent same-module runs in one VM.
   """
 
   alias Hering.{Instrumenter, Report, Runtime}

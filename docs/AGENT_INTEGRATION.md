@@ -225,6 +225,17 @@ cannot be disproved by validating JSON alone.
    accept `strict: true`, which returns `{:error, {:unsupported, entries}}`
    instead of silently measuring a report with unsupported constructs.
 
+6. Execution isolation: standalone `mix hering` runs the instrumented test
+   suite in one disposable BEAM worker (explicit `MIX_ENV=test`, isolated copy
+   of the test build, staged report published atomically only after normal
+   worker completion and independent report validation; stale reports are
+   removed before the run). Worker timeout is bounded by
+   `HERING_WORKER_TIMEOUT_MS` (default 900000 ms; exit `124` on timeout).
+   `mix test --cover` with `Hering.MixAdapter` and the in-process
+   `Hering.Session` fixture APIs are compatibility/single-fixture interfaces:
+   they do not provide VM-level isolation for concurrent same-module runs and
+   are not equivalent to standalone worker mode.
+
 ## Seeded mutant checks
 
 Two failure classes are seeded as mutants of otherwise valid reports and must

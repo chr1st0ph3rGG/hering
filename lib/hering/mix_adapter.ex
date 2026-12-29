@@ -12,6 +12,11 @@ defmodule Hering.MixAdapter do
   rewritten and source files are never modified. After the run the in-memory
   instrumented modules are purged, so later code loads the original beams
   from the build directory again.
+
+  `mix test --cover` uses this adapter in-process: it is a compatibility entry
+  point, not equivalent to the disposable-BEAM worker used by standalone
+  `mix hering`, and it does not provide VM-level isolation for concurrent
+  same-module runs. Strict isolated execution should use `mix hering`.
   """
 
   alias Hering.{Instrumenter, Report, Runtime}
@@ -86,6 +91,11 @@ defmodule Hering.MixAdapter do
   Builds the canonical report, writes it to `<output>/hering.json` and
   restores the original module state by purging instrumented modules and
   stopping the runtime.
+
+  Options:
+
+    * `:output` - report directory (default `"cover"`)
+    * `:announce` - whether to print the report path (default `true`)
   """
   @spec finish_project(map(), keyword()) :: {:ok, map(), String.t()}
   def finish_project(state, opts \\ []) when is_map(state) and is_list(opts) do
@@ -111,7 +121,10 @@ defmodule Hering.MixAdapter do
 
       case Report.write(report, path) do
         :ok ->
-          Mix.shell().info("Hering coverage report: #{Path.relative_to_cwd(path)}")
+          if Keyword.get(opts, :announce, true) do
+            Mix.shell().info("Hering coverage report: #{Path.relative_to_cwd(path)}")
+          end
+
           {:ok, report, path}
 
         {:error, reason} ->
