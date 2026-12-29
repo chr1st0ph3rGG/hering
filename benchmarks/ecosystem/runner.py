@@ -269,7 +269,7 @@ def detect_runtime(env: Dict[str, str], manifest: Optional[Dict[str, Any]] = Non
     otp_release = re.search(r"Erlang/OTP\s+(\d+)", out)
     erts = re.search(r"erts-([0-9.]+)", out)
     code2, out2, err2 = _simple_capture(
-        ["erl", "-noshell", "-eval", 'io:format("~s~n", [code:root_dir()]).'], env
+        ["erl", "-noshell", "-eval", 'io:format("~s~n", [code:root_dir()]), halt().'], env
     )
     if code2 != 0:
         raise RunnerError(f"erl root detection failed: {err2.strip()}")
