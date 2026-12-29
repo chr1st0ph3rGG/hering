@@ -141,7 +141,7 @@ See the [product contract](docs/SPEC.md) and [implementation backlog](docs/super
 
 ## Why the name and the carpet?
 
-Hering is a deliberate homage to [Istanbul](https://istanbul.js.org/), the JavaScript coverage tool. Istanbul helped establish the familiar combination of statement, branch, function and line coverage in the JavaScript ecosystem. Its original [README explains the name](https://github.com/gotwarlost/istanbul#why-the-funky-name): it combines code coverage, the area covered by a carpet and Turkey's carpet-making tradition. For an Elixir coverage tool, a different textile city felt fitting.
+Hering is a deliberate homage to [Istanbul](https://istanbul.js.org/), the JavaScript coverage tool. Istanbul helped establish the familiar combination of statement, branch, function and line coverage in the JavaScript ecosystem. Its original [README explains the name](https://github.com/gotwarlost/istanbul#why-the-funky-name): it combines code coverage, the area covered by a carpet and Turkey's carpet-making tradition. For an Elixir coverage tool, a different textile city felt fitting. While looking for one, the project's creator misread **Herning** as **Hering**. The missing letter turned out to be the perfect pun, so the mistake stuck.
 
 There are three layers to Hering's own name.
 
