@@ -4,6 +4,9 @@ defmodule Hering.DiffTest do
   alias Hering.{Diff, Report}
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
+  @metrics ~w(line statement function branch condition)
+
+  defp complete_completeness, do: Map.new(@metrics, &{&1, "complete"})
 
   defp site(id, line, column, kind, outcome, hits) do
     %{
@@ -18,7 +21,7 @@ defmodule Hering.DiffTest do
   end
 
   defp report(sites, files \\ [@demo_file]) do
-    Report.build(files, sites, [], [])
+    Report.build(files, sites, [], [], complete_completeness())
   end
 
   defp changed_report do
@@ -415,11 +418,19 @@ defmodule Hering.DiffTest do
   end
 
   defp custom_report(sites, unsupported, excluded) do
-    Report.build([@demo_file], sites, unsupported, excluded)
+    completeness =
+      Map.new(@metrics, fn metric ->
+        state =
+          if Enum.any?(unsupported, &(&1["kind"] == metric)), do: "incomplete", else: "complete"
+
+        {metric, state}
+      end)
+
+    Report.build([@demo_file], sites, unsupported, excluded, completeness)
   end
 
   defp custom_report_with_files(sites, files) do
-    Report.build(files, sites, [], [])
+    Report.build(files, sites, [], [], complete_completeness())
   end
 
   defp location(kind, reason, line) do
@@ -540,6 +551,12 @@ defmodule Hering.DiffTest do
     assert result["summary"]["branch"] == %{"covered" => 2, "total" => 2, "percent" => 100.0}
 
     assert result["failures"] == [
+             %{
+               "path" => "<report>",
+               "reason" => "report_completeness_incomplete",
+               "kind" => "condition",
+               "completeness" => "incomplete"
+             },
              %{
                "path" => "lib/demo.ex",
                "reason" => "unsupported_in_changed_file",
@@ -819,5 +836,57 @@ defmodule Hering.DiffTest do
         "diff --git a/lib/demo.ex b/lib/demo.ex\nGIT binary patch\nliteral 0\n"
       )
     end
+  end
+
+  test "diff completeness cannot exceed report completeness evidence" do
+    unknown =
+      Map.new(~w(line statement function branch condition), &{&1, "unknown"})
+
+    result =
+      Diff.evaluate(
+        Map.put(covered_changed_report(), "completeness", unknown),
+        @modified_diff
+      )
+
+    assert result["changed_sites"] != []
+    assert result["uncovered"] == []
+    assert result["complete"] == false
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["completeness"] == unknown
+
+    unknown_failures =
+      Enum.filter(result["failures"], &(&1["reason"] == "report_completeness_unknown"))
+
+    assert length(unknown_failures) == 5
+
+    assert Enum.all?(unknown_failures, fn failure ->
+             failure["path"] == "<report>" and failure["completeness"] == "unknown"
+           end)
+
+    incomplete_completeness =
+      Map.put(covered_changed_report()["completeness"], "branch", "incomplete")
+
+    incomplete_result =
+      Diff.evaluate(
+        Map.put(covered_changed_report(), "completeness", incomplete_completeness),
+        @modified_diff
+      )
+
+    assert incomplete_result["complete"] == false
+    assert incomplete_result["passed"] == false
+    assert incomplete_result["status"] == "incomplete"
+
+    assert [
+             %{
+               "reason" => "report_completeness_incomplete",
+               "kind" => "branch",
+               "completeness" => "incomplete"
+             }
+           ] =
+             Enum.filter(
+               incomplete_result["failures"],
+               &(&1["reason"] == "report_completeness_incomplete")
+             )
   end
 end

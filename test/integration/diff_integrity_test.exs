@@ -3,6 +3,9 @@ defmodule Hering.DiffIntegrityTest do
 
   alias Hering.{Diff, Report}
 
+  @metrics ~w(line statement function branch condition)
+  defp complete, do: Map.new(@metrics, &{&1, "complete"})
+
   defp git(dir, args) do
     {output, status} =
       System.cmd("git", args,
@@ -59,7 +62,7 @@ defmodule Hering.DiffIntegrityTest do
     demo_file = Report.file("lib/demo.ex", demo_source)
     new_file = Report.file("lib/new.ex", new_source)
 
-    report_without_new = Report.build([demo_file], [], [], [])
+    report_without_new = Report.build([demo_file], [], [], [], complete())
 
     unreported = Diff.evaluate(report_without_new, diff)
 
@@ -94,7 +97,7 @@ defmodule Hering.DiffIntegrityTest do
     ]
 
     report_with_zero_branch =
-      Report.build([demo_file, new_file], branch_sites, [], [])
+      Report.build([demo_file, new_file], branch_sites, [], [], complete())
 
     failed = Diff.evaluate(report_with_zero_branch, diff)
 
@@ -118,7 +121,7 @@ defmodule Hering.DiffIntegrityTest do
            end)
 
     covered_sites = Enum.map(branch_sites, &Map.put(&1, "hits", 1))
-    report_covered = Report.build([demo_file, new_file], covered_sites, [], [])
+    report_covered = Report.build([demo_file, new_file], covered_sites, [], [], complete())
 
     passed = Diff.evaluate(report_covered, diff)
 

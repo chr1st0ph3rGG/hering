@@ -6,6 +6,9 @@ defmodule Hering.GateTest do
   alias Hering.Export.Lcov
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
+  @metrics ~w(line statement function branch condition)
+
+  defp complete_completeness, do: Map.new(@metrics, &{&1, "complete"})
 
   defp report(metrics, unsupported \\ []) do
     sites =
@@ -32,7 +35,15 @@ defmodule Hering.GateTest do
         end
       end)
 
-    Report.build([@demo_file], sites, unsupported, [])
+    completeness =
+      Map.new(@metrics, fn metric ->
+        state =
+          if Enum.any?(unsupported, &(&1["kind"] == metric)), do: "incomplete", else: "complete"
+
+        {metric, state}
+      end)
+
+    Report.build([@demo_file], sites, unsupported, [], completeness)
   end
 
   defp below_boundary_report do
@@ -58,6 +69,7 @@ defmodule Hering.GateTest do
       "sites" => sites,
       "unsupported" => [],
       "excluded" => [],
+      "completeness" => Map.new(~w(line statement function branch condition), &{&1, "complete"}),
       "summary" => %{
         "line" => %{"covered" => 0, "total" => 0, "percent" => nil},
         "statement" => %{"covered" => 0, "total" => 0, "percent" => nil},
@@ -431,6 +443,7 @@ defmodule Hering.GateTest do
   describe "mix hering.gate" do
     test "exits 0 on pass, 3 on gate failure and nonzero for usage errors" do
       assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "short_eval")
+      report = Map.put(report, "completeness", complete_completeness())
       report_path = tmp_path("report.json")
       :ok = Report.write(report, report_path)
 
@@ -705,5 +718,120 @@ defmodule Hering.GateTest do
 
     print(f"XML_OK lines={lines_covered}/{lines_valid} branches={branches_covered}/{branches_valid}")
     """
+  end
+
+  describe "explicit completeness evidence" do
+    test "strict gate rejects unknown completeness even at 100 percent" do
+      full =
+        report(%{
+          "line" => {10, 10},
+          "statement" => {10, 10},
+          "function" => {5, 5},
+          "branch" => {4, 4},
+          "condition" => {4, 4}
+        })
+
+      unknown =
+        Map.put(
+          full,
+          "completeness",
+          Map.new(~w(line statement function branch condition), &{&1, "unknown"})
+        )
+
+      policy = %{
+        thresholds: %{
+          "line" => 95,
+          "statement" => 95,
+          "function" => 95,
+          "branch" => 95,
+          "condition" => 95
+        },
+        required: ~w(line statement function branch condition)
+      }
+
+      assert {:error, result} = Gate.evaluate(unknown, policy)
+      refute result["passed"]
+      assert result["completeness"] == unknown["completeness"]
+      assert Enum.all?(Map.values(result["metrics"]), &(&1["percent"] == 100.0))
+      assert length(result["failures"]) == 5
+      assert Enum.all?(result["failures"], &(&1["reason"] == "unknown_completeness"))
+
+      assert Enum.all?(result["metrics"], fn {_metric, entry} ->
+               entry["completeness"] == "unknown"
+             end)
+    end
+
+    test "incomplete completeness fails required and strict gate without unsupported entries" do
+      full =
+        report(%{
+          "line" => {1, 1},
+          "statement" => {1, 1},
+          "function" => {1, 1},
+          "branch" => {1, 1},
+          "condition" => {1, 1}
+        })
+
+      incomplete =
+        Map.put(full, "completeness", Map.put(full["completeness"], "line", "incomplete"))
+
+      assert {:error, result} = Gate.evaluate(incomplete, %{required: ["line"]})
+
+      assert [%{"metric" => "line", "reason" => "incomplete_metric"}] =
+               Enum.filter(result["failures"], &(&1["metric"] == "line"))
+
+      assert {:error, strict_result} = Gate.evaluate(incomplete, %{thresholds: %{"branch" => 50}})
+
+      assert Enum.any?(
+               strict_result["failures"],
+               &(&1["metric"] == "line" and &1["reason"] == "incomplete_metric")
+             )
+
+      assert {:ok, _} =
+               Gate.evaluate(incomplete, %{
+                 thresholds: %{"branch" => 50},
+                 strict_unsupported: false
+               })
+    end
+
+    test "mix hering.gate exits 3 for unknown completeness even at 100 percent" do
+      unknown =
+        report(%{"branch" => {1, 1}})
+        |> Map.put(
+          "completeness",
+          Map.new(~w(line statement function branch condition), &{&1, "unknown"})
+        )
+
+      path = tmp_path("unknown.json")
+      :ok = Report.write(unknown, path)
+      {output, status} = mix_gate(["--report", path, "--min-branch", "95"])
+
+      assert status == 3, output
+      assert output =~ "Hering gate FAILED"
+      assert output =~ "unknown_completeness"
+      refute output =~ "Hering gate PASSED"
+    end
+
+    test "malformed, missing or contradicted completeness is rejected before policy" do
+      base = report(%{"branch" => {1, 1}})
+
+      mutants = [
+        fn r -> Map.delete(r, "completeness") end,
+        fn r -> Map.put(r, "completeness", nil) end,
+        fn r -> Map.put(r, "completeness", []) end,
+        fn r -> Map.update!(r, "completeness", &Map.delete(&1, "line")) end,
+        fn r -> Map.update!(r, "completeness", &Map.put(&1, "mcdc", "complete")) end,
+        fn r -> Map.update!(r, "completeness", &Map.put(&1, "branch", "maybe")) end,
+        fn r ->
+          report(%{"branch" => {1, 1}}, [unsupported_entry("branch")])
+          |> Map.update!("completeness", &Map.put(&1, "branch", "complete"))
+        end
+      ]
+
+      for mutate <- mutants do
+        assert_raise ArgumentError, fn ->
+          Gate.evaluate(mutate.(base), %{thresholds: %{"branch" => 95}, strict_unsupported: false})
+        end
+      end
+    end
   end
 end

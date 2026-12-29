@@ -3,9 +3,12 @@ defmodule Hering.Merge do
   Shard aggregation for canonical Hering reports.
 
   Reports are merged by summing raw hit counts per site ID and rebuilding the
-  canonical report with `Hering.Report.build/4`; percentages from the input
-  summaries are ignored and recomputed from the summed integer counts. The
-  result is independent of the order in which reports are passed.
+  canonical report with explicit aggregated completeness; percentages from the
+  input summaries are ignored and recomputed from the summed integer counts.
+  Completeness aggregation is conservative per metric: any `"incomplete"`
+  shard yields `"incomplete"`, otherwise any `"unknown"` yields `"unknown"`,
+  and only all-`"complete"` shards yield `"complete"`. The result is independent
+  of the order in which reports are passed.
 
   Reports must describe the same source: file sets and SHA256 hashes,
   site inventories (site IDs, spans, kinds, outcomes), and
@@ -27,9 +30,10 @@ defmodule Hering.Merge do
              {:ok, files} <- merge_files(reports),
              {:ok, sites} <- merge_sites(reports),
              {:ok, unsupported} <- merge_locations(reports, "unsupported"),
-             {:ok, excluded} <- merge_locations(reports, "excluded") do
+             {:ok, excluded} <- merge_locations(reports, "excluded"),
+             {:ok, completeness} <- merge_completeness(reports) do
           try do
-            {:ok, Report.build(files, sites, unsupported, excluded)}
+            {:ok, Report.build(files, sites, unsupported, excluded, completeness)}
           rescue
             exception in ArgumentError ->
               {:error, {:invalid_report, Exception.message(exception)}}
@@ -71,7 +75,56 @@ defmodule Hering.Merge do
         {:error, {:invalid_report, :excluded}}
 
       true ->
-        validate_inventory(report)
+        with :ok <- validate_completeness(report) do
+          validate_inventory(report)
+        end
+    end
+  end
+
+  @metrics ~w(line statement function branch condition)
+  @completeness_values ~w(complete incomplete unknown)
+
+  defp validate_completeness(report) do
+    completeness = Map.get(report, "completeness")
+
+    if not is_map(completeness) do
+      {:error, {:invalid_report, {:completeness, completeness}}}
+    else
+      keys = Map.keys(completeness)
+      missing = @metrics -- keys
+      unknown = keys -- @metrics
+
+      invalid_value =
+        Enum.find(@metrics, fn metric ->
+          not (is_binary(completeness[metric]) and completeness[metric] in @completeness_values)
+        end)
+
+      unsupported = Map.get(report, "unsupported", [])
+
+      contradicted =
+        if is_list(unsupported) do
+          Enum.find(@metrics, fn metric ->
+            completeness[metric] == "complete" and
+              Enum.any?(unsupported, fn
+                %{"kind" => kind} -> kind == metric
+                _other -> false
+              end)
+          end)
+        end
+
+      cond do
+        missing != [] or unknown != [] ->
+          {:error, {:invalid_report, {:completeness_keys, missing, unknown}}}
+
+        invalid_value != nil ->
+          {:error, {:invalid_report, {:completeness_value, invalid_value}}}
+
+        contradicted != nil ->
+          {:error, {:invalid_report, {:completeness_contradiction, contradicted}}}
+
+        true ->
+          :ok
+      end
     end
   end
 
@@ -105,6 +158,24 @@ defmodule Hering.Merge do
   end
 
   defp validate_site(site), do: {:error, {:invalid_report, {:invalid_site, site}}}
+
+  defp merge_completeness(reports) do
+    completeness =
+      Map.new(@metrics, fn metric ->
+        states = Enum.map(reports, &Map.fetch!(&1["completeness"], metric))
+
+        state =
+          cond do
+            "incomplete" in states -> "incomplete"
+            "unknown" in states -> "unknown"
+            true -> "complete"
+          end
+
+        {metric, state}
+      end)
+
+    {:ok, completeness}
+  end
 
   defp merge_files(reports) do
     reports

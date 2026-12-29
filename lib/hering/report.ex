@@ -3,16 +3,22 @@ defmodule Hering.Report do
   Canonical coverage report (schema version 1).
 
   The report is a plain map with string keys, matching the JSON schema in
-  `docs/SPEC.md`: `schema_version`, `files`, `sites`, `unsupported`,
-  `excluded` and `summary`. Counts are exact integers; percentages are derived
-  only and are `nil` for a zero denominator.
+  `docs/SPEC.md`: `schema_version` (development schema version 1),
+  `files`, `sites`, `unsupported`, `excluded`, `summary` and the mandatory
+  per-metric `completeness` map (`complete` / `incomplete` / `unknown`).
+  Counts are exact integers; percentages are derived only and are `nil` for a
+  zero denominator. `build/4` produces conservative completeness claims
+  (`incomplete` for metrics with unsupported entries, otherwise `unknown`) and
+  never returns `complete`; explicit complete evidence must be supplied with
+  `build/5`.
   """
 
   alias Hering.Site
 
   @schema_version 1
-  @report_keys ~w(schema_version files sites unsupported excluded summary)
+  @report_keys ~w(schema_version files sites unsupported excluded summary completeness)
   @summary_keys ~w(covered total percent)
+  @completeness_values ~w(complete incomplete unknown)
   @site_keys ~w(id file line column kind outcome hits)
   @location_keys ~w(file line column kind reason)
   @file_keys ~w(path sha256)
@@ -35,7 +41,36 @@ defmodule Hering.Report do
     sites = normalize_sites(sites, file_paths)
     unsupported = normalize_locations(unsupported, "unsupported", file_paths)
     excluded = normalize_locations(excluded, "excluded", file_paths)
+    build_normalized(files, sites, unsupported, excluded, default_completeness(unsupported))
+  end
 
+  @doc """
+  Builds a canonical schema-v1 report with explicit per-metric completeness.
+
+  `completeness` must contain exactly the five standard metrics with values
+  `"complete"`, `"incomplete"` or `"unknown"`. A metric marked `"complete"`
+  contradicted by an `unsupported` entry of the same kind is rejected; explicit
+  `excluded` locations are declared scope and do not by themselves forbid a
+  complete claim for the measured scope.
+  """
+  @spec build([map()], [map() | Site.t()], [map()], [map()], map()) :: report()
+  def build(files, sites, unsupported, excluded, completeness)
+      when is_list(files) and is_list(sites) and is_list(unsupported) and is_list(excluded) and
+             is_map(completeness) do
+    files = normalize_files(files)
+    file_paths = MapSet.new(files, & &1["path"])
+    sites = normalize_sites(sites, file_paths)
+    unsupported = normalize_locations(unsupported, "unsupported", file_paths)
+    excluded = normalize_locations(excluded, "excluded", file_paths)
+    completeness = normalize_completeness!(completeness, unsupported)
+    build_normalized(files, sites, unsupported, excluded, completeness)
+  end
+
+  def build(_files, _sites, _unsupported, _excluded, completeness) do
+    raise ArgumentError, "invalid completeness: expected a map, got: #{inspect(completeness)}"
+  end
+
+  defp build_normalized(files, sites, unsupported, excluded, completeness) do
     %{
       "schema_version" => @schema_version,
       "files" => Enum.sort_by(files, & &1["path"]),
@@ -51,21 +86,25 @@ defmodule Hering.Report do
         Enum.sort_by(excluded, fn l ->
           {l["file"], l["line"], l["column"], l["kind"], l["reason"]}
         end),
-      "summary" => summarize(sites)
+      "summary" => summarize(sites),
+      "completeness" => completeness
     }
   end
 
   @doc """
   Validates and normalizes a canonical schema-v1 report.
 
-  Requires `schema_version`, `files`, `sites`, `unsupported`, `excluded` and
-  `summary` (the adapter-only optional `"result"` key is preserved). Metadata
-  is validated and arrays are normalized through `build/4`; the supplied
-  summary must already agree with the site inventory (counts exactly,
-  percentages within `1.0e-9`) and contain all five standard metrics with
-  `nil` percentages for zero denominators. Raises `ArgumentError` for any
-  invalid, missing, duplicated or inconsistent input. The optional `"result"`
-  value is never used as coverage evidence.
+  Requires `schema_version` (1), `files`, `sites`, `unsupported`, `excluded`,
+  `summary` and `completeness` (the adapter-only optional `"result"` key is
+  preserved). Metadata is validated and arrays are normalized through the same
+  canonical rules as `build/4`; completeness must contain exactly the five
+  standard metrics with valid values, and a `complete` claim contradicted by
+  an `unsupported` entry of the same metric is rejected. The supplied summary
+  must already agree with the site inventory (counts exactly, percentages
+  within `1.0e-9`) and contain all five standard metrics with `nil`
+  percentages for zero denominators. Raises `ArgumentError` for any invalid,
+  missing, duplicated or inconsistent input. The optional `"result"` value is
+  never used as coverage evidence.
   """
   @spec validate!(map()) :: report()
   def validate!(report) when is_map(report) do
@@ -78,8 +117,9 @@ defmodule Hering.Report do
     unsupported = fetch_report_list!(report, "unsupported")
     excluded = fetch_report_list!(report, "excluded")
     summary = fetch_report_summary!(report)
+    completeness = fetch_report_completeness!(report)
 
-    canonical = build(files, sites, unsupported, excluded)
+    canonical = build(files, sites, unsupported, excluded, completeness)
     validate_summary!(summary, canonical["summary"])
 
     if Map.has_key?(report, "result") do
@@ -151,6 +191,16 @@ defmodule Hering.Report do
 
       other ->
         raise ArgumentError, "report #{key} must be a list, got: #{inspect(other)}"
+    end
+  end
+
+  defp fetch_report_completeness!(report) do
+    case Map.fetch!(report, "completeness") do
+      completeness when is_map(completeness) ->
+        completeness
+
+      other ->
+        raise ArgumentError, "report completeness must be a map, got: #{inspect(other)}"
     end
   end
 
@@ -411,6 +461,51 @@ defmodule Hering.Report do
       Map.put(seen, key, item)
     end)
     |> Map.values()
+  end
+
+  defp default_completeness(unsupported) do
+    Map.new(Site.kinds(), fn metric ->
+      value =
+        if Enum.any?(unsupported, &(&1["kind"] == metric)) do
+          "incomplete"
+        else
+          "unknown"
+        end
+
+      {metric, value}
+    end)
+  end
+
+  defp normalize_completeness!(completeness, unsupported) do
+    completeness = stringify_keys(completeness)
+    keys = Map.keys(completeness)
+    metrics = Site.kinds()
+    missing = metrics -- keys
+    unknown = keys -- metrics
+
+    if missing != [] or unknown != [] do
+      raise ArgumentError,
+            "invalid completeness metadata: missing metrics #{inspect(Enum.sort(missing))}, unknown metrics #{inspect(Enum.sort(unknown))}"
+    end
+
+    normalized =
+      Map.new(metrics, fn metric ->
+        value = Map.fetch!(completeness, metric)
+
+        unless is_binary(value) and value in @completeness_values do
+          raise ArgumentError,
+                "invalid completeness value for #{metric}: expected one of #{inspect(@completeness_values)}, got: #{inspect(value)}"
+        end
+
+        if value == "complete" and Enum.any?(unsupported, &(&1["kind"] == metric)) do
+          raise ArgumentError,
+                "contradictory completeness for #{metric}: complete claimed with unsupported entries present"
+        end
+
+        {metric, value}
+      end)
+
+    normalized
   end
 
   defp summarize(sites) do

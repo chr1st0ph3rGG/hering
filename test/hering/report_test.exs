@@ -522,4 +522,122 @@ defmodule Hering.ReportTest do
       assert_invalid_report(zero_claims_negative_total, ~r/summary/i)
     end
   end
+
+  describe "completeness metadata" do
+    @metrics ~w(line statement function branch condition)
+
+    defp complete_map, do: Map.new(@metrics, &{&1, "complete"})
+
+    test "build/4 defaults conservatively and never claims complete" do
+      unsupported = [
+        %{
+          "file" => "lib/demo.ex",
+          "line" => 1,
+          "column" => 1,
+          "kind" => "condition",
+          "reason" => "guard"
+        }
+      ]
+
+      report = Report.build([@demo_file], [], unsupported, [])
+      assert report["schema_version"] == 1
+
+      assert report["completeness"] == %{
+               "line" => "unknown",
+               "statement" => "unknown",
+               "function" => "unknown",
+               "branch" => "unknown",
+               "condition" => "incomplete"
+             }
+
+      refute "complete" in Map.values(report["completeness"])
+
+      empty = Report.build([@demo_file], [], [], [])
+      assert Map.values(empty["completeness"]) |> Enum.uniq() == ["unknown"]
+      assert Report.validate!(empty) == empty
+    end
+
+    test "build/5 accepts explicit completeness and rejects contradictions and malformed maps" do
+      report = Report.build([@demo_file], [], [], [], complete_map())
+      assert report["completeness"] == complete_map()
+      assert Report.validate!(report) == report
+
+      excluded = [
+        %{
+          "file" => "lib/demo.ex",
+          "line" => 1,
+          "column" => 1,
+          "kind" => "statement",
+          "reason" => "generated"
+        }
+      ]
+
+      with_excluded = Report.build([@demo_file], [], [], excluded, complete_map())
+      assert Report.validate!(with_excluded) == with_excluded
+
+      unsupported = [
+        %{
+          "file" => "lib/demo.ex",
+          "line" => 1,
+          "column" => 1,
+          "kind" => "condition",
+          "reason" => "guard"
+        }
+      ]
+
+      assert_raise ArgumentError, ~r/contradictory completeness/i, fn ->
+        Report.build([@demo_file], [], unsupported, [], complete_map())
+      end
+
+      for bad <- [
+            Map.delete(complete_map(), "branch"),
+            Map.put(complete_map(), "mcdc", "complete"),
+            Map.put(complete_map(), "line", "probably"),
+            Map.put(complete_map(), "line", true)
+          ] do
+        assert_raise ArgumentError, ~r/completeness/i, fn ->
+          Report.build([@demo_file], [], [], [], bad)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/completeness/i, fn ->
+        Report.build([@demo_file], [], [], [], nil)
+      end
+    end
+
+    test "validate! requires well-formed completeness metadata" do
+      report = valid_report()
+      assert Map.has_key?(report, "completeness")
+
+      assert_invalid_report(Map.delete(report, "completeness"), ~r/completeness/i)
+
+      for bad <- [
+            nil,
+            [],
+            "complete",
+            Map.delete(report["completeness"], "line"),
+            Map.put(report["completeness"], "mcdc", "complete"),
+            Map.put(report["completeness"], "line", "maybe"),
+            Map.put(report["completeness"], "line", 1)
+          ] do
+        assert_invalid_report(Map.put(report, "completeness", bad), ~r/completeness/i)
+      end
+
+      unsupported_report = Report.build([@demo_file], [], [], [])
+
+      unsupported_report =
+        Map.put(unsupported_report, "unsupported", [
+          %{
+            "file" => "lib/demo.ex",
+            "line" => 1,
+            "column" => 1,
+            "kind" => "branch",
+            "reason" => "guard"
+          }
+        ])
+
+      contradicted = Map.put(unsupported_report, "completeness", complete_map())
+      assert_invalid_report(contradicted, ~r/contradictory completeness/i)
+    end
+  end
 end

@@ -134,9 +134,17 @@ defmodule Mix.Tasks.Hering.Gate do
       mark = if entry["passed"], do: "ok", else: "FAIL"
 
       Mix.shell().info(
-        "  #{metric}: #{entry["covered"]}/#{entry["total"]} (#{percent}%)#{threshold} #{mark}"
+        "  #{metric}: #{entry["covered"]}/#{entry["total"]} (#{percent}%)#{threshold} " <>
+          "completeness=#{entry["completeness"]} #{mark}"
       )
     end)
+
+    Mix.shell().info(
+      "  completeness: " <>
+        (result["completeness"]
+         |> Enum.sort_by(&elem(&1, 0))
+         |> Enum.map_join(" ", fn {metric, state} -> "#{metric}=#{state}" end))
+    )
 
     Enum.each(result["failures"], fn failure ->
       Mix.shell().error("  failure: #{failure["metric"]} #{failure["reason"]}")

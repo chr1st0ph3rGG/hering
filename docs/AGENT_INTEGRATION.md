@@ -16,9 +16,14 @@ threshold as exact rationals.
    ```
 
    The report contains `files` (path, sha256), `sites` (id, file, line, column,
-   kind, outcome, hits), `unsupported`, `excluded` and `summary`. Unsupported or
-   excluded locations are always listed explicitly; unsupported metrics are
-   never promoted to supported and never get an invented denominator.
+   kind, outcome, hits), `unsupported`, `excluded`, `summary` and
+   `completeness` (per-metric `complete` / `incomplete` / `unknown`).
+   Unsupported or excluded locations are always listed explicitly; unsupported
+   metrics are never promoted to supported and never get an invented
+   denominator. `Report.build/4` uses conservative completeness
+   (`incomplete` for a metric with unsupported entries, otherwise `unknown`)
+   and never claims `complete`; only an explicit evidence claim via
+   `Report.build/5` can mark a metric `complete`.
 
 2. Query uncovered evidence:
 
@@ -80,18 +85,28 @@ threshold as exact rationals.
      "metrics": {"branch": {"covered": 94999, "total": 100000, "percent": 94.999,
                             "threshold": "95", "checked": true, "passed": false,
                             "failures": ["threshold_not_met"]}},
-     "unsupported": 0
+     "unsupported": 0,
+     "completeness": {
+       "line": "complete", "statement": "complete", "function": "complete",
+       "branch": "complete", "condition": "complete"
+     }
    }
    ```
 
    Thresholds accept decimal strings (e.g. `94.999`, `95%`), integers and
    floats and are compared by cross-multiplying integers; `19/20` passes `95`
-   and `94999/100000` fails `95` without rounding. Required metrics that are
-   missing from the summary or have entries in `unsupported` fail as
-   `incomplete_metric`. A required metric with `total == 0` fails as
-   `zero_denominator` unless `--allow-zero` (or the policy's
-   `allow_zero_denominator` boolean/list/map) permits it. `--no-strict-unsupported`
-   disables failing on unsupported entries for metrics that are not required.
+   and `94999/100000` fails `95` without rounding. Completeness is fail-closed:
+   every required or thresholded metric must be `"complete"` in the report's
+   `completeness` map; `"incomplete"` fails as `incomplete_metric` and
+   `"unknown"` fails as `unknown_completeness`, even at 100% supported-site
+   coverage. With `strict_unsupported: true` (default), non-required metrics
+   must also be complete; `--no-strict-unsupported` relaxes only
+   non-required/non-thresholded metrics. Unsupported entries in a required
+   metric also fail as `incomplete_metric`. A required metric with `total == 0`
+   fails as `zero_denominator` unless `--allow-zero` (or the policy's
+   `allow_zero_denominator` boolean/list/map) permits it. The text and JSON
+   gate results label per-metric completeness; exit code `3` covers all gate
+   failures including unknown/incomplete completeness.
 
 ### Report validation (mandatory)
 
@@ -99,8 +114,15 @@ Every gate input is validated through `Hering.Report.validate!/1` before any
 policy arithmetic:
 
 - all schema-v1 top-level fields are required (`schema_version`, `files`,
-  `sites`, `unsupported`, `excluded`, `summary`); the optional adapter
-  `"result"` key is preserved but never used as coverage evidence;
+  `sites`, `unsupported`, `excluded`, `summary`, `completeness`); the optional
+  adapter `"result"` key is preserved but never used as coverage evidence.
+  `schema_version` remains `1`; this in-development schema adaptation adds the
+  mandatory `completeness` field rather than introducing a new version, so
+  older reports missing it are rejected as malformed metadata;
+- `completeness` must contain exactly all five standard metrics with values
+  `complete`, `incomplete` or `unknown`; a `complete` claim contradicted by an
+  `unsupported` entry of the same metric is rejected (explicit `excluded`
+  locations are declared scope and may coexist with `complete`);
 - `files`/`sites`/`unsupported`/`excluded` must be lists and are validated
   through the same canonical metadata rules as `Report.build/4` (duplicate
   IDs/paths, paths, hashes, coordinates, kinds, outcomes, integer hits and
@@ -126,10 +148,13 @@ cannot be disproved by validating JSON alone.
 4. Shards and changed-line gates:
 
    - `Hering.Merge.merge/1` sums raw hit counts from compatible shard reports
-     by site ID and rebuilds the report with `Hering.Report.build/4`;
-     percentages are recomputed from summed counts, never averaged. Mismatched
+     by site ID and rebuilds the report with explicit aggregated completeness;
+     percentages are recomputed from summed counts, never averaged. Per metric
+     any `incomplete` shard yields `incomplete`, otherwise any `unknown` yields
+     `unknown`, and only all-`complete` shards yield `complete`. Mismatched
      file sets, source hashes, site inventories or `unsupported`/`excluded`
-     metadata are rejected with explicit error terms. Merge output is
+     metadata are rejected with explicit error terms; malformed, missing or
+     contradicted completeness metadata is rejected too. Merge output is
      independent of shard order and drops the adapter-only `result` key.
    - `Hering.Diff.evaluate/2` and `evaluate/3` (options:
      `out_of_scope_paths: [binary()]`, exact normalized project-relative
@@ -165,18 +190,26 @@ cannot be disproved by validating JSON alone.
      nearest decision site for diagnostics, classifies
      `multiline_decision_span`, and always adds an `ambiguous_decision_span`
      incomplete failure (even when all mapped sites are covered).
+   - Diff completeness cannot exceed report evidence: if any metric in the
+     report `completeness` map is `incomplete` or `unknown`, the diff result is
+     `incomplete` even when changed-site mapping finds all queried sites
+     covered, with `report_completeness_incomplete` /
+     `report_completeness_unknown` failures (`path: "<report>"`, `kind` metric,
+     `completeness` value).
    - Result keys: existing `passed`, `threshold`, `summary`, `changed_sites`,
      `uncovered`, `files`, `classifications` plus `status`
-     (`passed`/`failed`/`incomplete`/`not_applicable`), `complete`, sorted
-     `failures` (`path`, `reason`, optional `line`, `kind`, `site_id`,
-     `column`, `original_reason`) and `out_of_scope_paths`.
-     `passed` is true only for `status` `passed` or `not_applicable`;
-     `complete` is true iff no incomplete evidence was identified. Failure
-     reasons: `uncovered_changed_site`, `missing_changed_source`,
+     (`passed`/`failed`/`incomplete`/`not_applicable`), `complete`, report
+     `completeness`, sorted `failures` (`path`, `reason`, optional `line`,
+     `kind`, `site_id`, `column`, `original_reason`, `completeness`) and
+     `out_of_scope_paths`. `passed` is true only for `status` `passed` or
+     `not_applicable`; `complete` is true iff no incomplete evidence and all
+     report completeness values are `complete`. Failure reasons:
+     `uncovered_changed_site`, `missing_changed_source`,
      `unsupported_in_changed_file`, `excluded_in_changed_file`,
-     `ambiguous_decision_span`, `unsupported_binary_diff`. Incomplete
-     evidence dominates coverage misses (`incomplete` status, both failure
-     types preserved); `failed` has complete evidence with misses.
+     `ambiguous_decision_span`, `unsupported_binary_diff`,
+     `report_completeness_incomplete`, `report_completeness_unknown`.
+     Incomplete evidence dominates coverage misses (`incomplete` status, both
+     failure types preserved); `failed` has complete evidence with misses.
      `not_applicable` has zero/null denominators and is never reported as
      100%. Result is deterministic and independent of diff section order.
    - Agent rule: only `status == "passed"` (measured complete success) or
@@ -202,6 +235,10 @@ be killed by the evidence layer:
   `mix hering.gate` (argument error, non-gate exit code), and
   `Hering.Diagnostics.uncovered/1` still derives evidence from the site
   inventory. See `test/integration/agent_test.exs`.
+- **Unknown/incomplete completeness**: a 100% report marked `unknown` or
+  `incomplete` fails the strict gate (exit 3) rather than passing; diagnostics
+  and LCOV/Cobertura exports remain usable projections of partial reports but
+  are not evidence of completeness.
 - **Swapped branch outcome**: swapping `hits` between `then` and `else` branch
   sites leaves counts and percentages identical (summary-only gates cannot see
   it). Outcome-level uncovered evidence differs (`outcome: "else"` vs

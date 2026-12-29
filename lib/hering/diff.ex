@@ -29,22 +29,29 @@ defmodule Hering.Diff do
   (`"multiline_decision_span"`), but heuristic-only mapping can never prove
   completeness: it produces an `"ambiguous_decision_span"` incomplete failure
   even when all mapped sites are covered. Exact spans and source freshness
-  verification are future work; `complete: true` only means no identified
-  incompleteness under this declared report-relative policy.
+  verification are future work.
+
+  Diff completeness cannot exceed report evidence: the report's per-metric
+  `"completeness"` map must have `"complete"` for every standard metric;
+  otherwise the diff fails closed as `"incomplete"` with
+  `"report_completeness_unknown"` / `"report_completeness_incomplete"`
+  failures, even when changed-site mapping itself succeeds.
 
   Result keys: existing `"passed"`, `"threshold"` (100), `"summary"`,
   `"changed_sites"`, `"uncovered"`, `"files"`, `"classifications"` plus
   `"status"` (`"passed" | "failed" | "incomplete" | "not_applicable"`),
-  `"complete"` (boolean), `"failures"` (sorted maps with `"path"`,
-  `"reason"` and optional `"line"`, `"kind"`, `"site_id"`, `"column"`,
-  `"original_reason"`), and `"out_of_scope_paths"`. `"status"` is derived
+  `"complete"` (boolean), `"completeness"` (report per-metric map),
+  `"failures"` (sorted maps with `"path"`, `"reason"` and optional `"line"`,
+  `"kind"`, `"site_id"`, `"column"`, `"original_reason"`,
+  `"completeness"`), and `"out_of_scope_paths"`. `"status"` is derived
   from failures, incompleteness and applicable measured sites: `"passed"`
   only with covered measured sites, `"incomplete"` whenever incomplete
-  evidence exists (even with coverage misses), `"failed"` for complete
-  coverage misses, and `"not_applicable"` for no-op/removal/non-source/
-  out-of-scope-only diffs. `passed` is true only for `"passed"` and
-  `"not_applicable"`; `complete` is false only when incomplete evidence was
-  identified. Malformed, ambiguous or unsafe diff input raises
+  evidence exists (including incomplete/unknown report completeness, even with
+  coverage misses), `"failed"` for complete coverage misses, and
+  `"not_applicable"` for no-op/removal/non-source/out-of-scope-only diffs with
+  a complete report. `passed` is true only for `"passed"` and `"not_applicable"`;
+  `complete` is false whenever identified incompleteness or non-complete report
+  evidence exists. Malformed, ambiguous or unsafe diff input raises
   `ArgumentError`.
   """
 
@@ -53,7 +60,7 @@ defmodule Hering.Diff do
   @kinds ~w(line statement function branch condition)
   @decision_kinds ["branch", "condition"]
   @default_source_extensions [".ex", ".exs"]
-  @incomplete_reasons ~w(missing_changed_source unsupported_in_changed_file excluded_in_changed_file ambiguous_decision_span unsupported_binary_diff)
+  @incomplete_reasons ~w(missing_changed_source unsupported_in_changed_file excluded_in_changed_file ambiguous_decision_span unsupported_binary_diff report_completeness_incomplete report_completeness_unknown)
 
   @type result :: map()
 
@@ -102,9 +109,42 @@ defmodule Hering.Diff do
     uncovered = Enum.filter(changed_sites, &(&1["hits"] == 0))
     summary = summarize(changed_sites)
 
+    completeness = report["completeness"]
+
+    report_completeness_failures =
+      completeness
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.flat_map(fn {metric, state} ->
+        case state do
+          "complete" ->
+            []
+
+          "incomplete" ->
+            [
+              %{
+                "path" => "<report>",
+                "reason" => "report_completeness_incomplete",
+                "kind" => metric,
+                "completeness" => state
+              }
+            ]
+
+          "unknown" ->
+            [
+              %{
+                "path" => "<report>",
+                "reason" => "report_completeness_unknown",
+                "kind" => metric,
+                "completeness" => state
+              }
+            ]
+        end
+      end)
+
     failures =
       file_results
       |> Enum.flat_map(& &1.failures)
+      |> Kernel.++(report_completeness_failures)
       |> Enum.uniq()
       |> Enum.sort_by(&failure_sort_key/1)
 
@@ -141,6 +181,7 @@ defmodule Hering.Diff do
       "uncovered" => uncovered,
       "files" => Enum.map(file_results, & &1.entry),
       "classifications" => classifications,
+      "completeness" => completeness,
       "failures" => failures,
       "out_of_scope_paths" => out_of_scope_paths
     }
@@ -187,7 +228,8 @@ defmodule Hering.Diff do
 
   defp failure_sort_key(failure) do
     {failure["path"], failure["reason"], failure["line"] || 0, failure["kind"] || "",
-     failure["site_id"] || "", failure["column"] || 0, failure["original_reason"] || ""}
+     failure["site_id"] || "", failure["column"] || 0, failure["original_reason"] || "",
+     failure["completeness"] || ""}
   end
 
   # --- Evaluation per file ----------------------------------------------
