@@ -330,6 +330,7 @@ def run_process(
         pid = os.fork()
         if pid == 0:  # pragma: no cover - child branch
             try:
+                os.chdir(cwd)
                 os.setsid()
                 os.dup2(out_handle.fileno(), 1)
                 os.dup2(err_handle.fileno(), 2)
