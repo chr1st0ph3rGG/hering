@@ -30,3 +30,8 @@ erl_crash.dump
 
 # Language Server temporary files.
 .elixir_ls/
+
+# Local harness evidence and Python bytecode
+/.hering/
+__pycache__/
+

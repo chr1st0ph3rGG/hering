@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "project": "hering",
+  "packages": [
+    {
+      "id": "WP00",
+      "priority": "P0",
+      "title": "Bootstrap and feasibility spike",
+      "depends": [],
+      "paths": "lib/hering.ex; mix.exs; .formatter.exs; test/hering_test.exs; docs/adr/0001-instrumentation.md",
+      "interfaces": "Hering.version/0 -> binary; mix test",
+      "acceptance": "Test project compiles with warnings-as-errors; document comparison of source AST, debug-info abstract forms, native coverage IDs and Kabeam if available; pick one and show minimal isolated instrumented module preserving results. Record unsupported guard/macro path and actual supported runtime versions. No public claim until proven.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP01",
+      "priority": "P0",
+      "title": "Canonical inventory and report schema",
+      "depends": [
+        "WP00"
+      ],
+      "paths": "lib/hering/site.ex; lib/hering/report.ex; test/hering/report_test.exs",
+      "interfaces": "Hering.Report.build(files, sites, unsupported, excluded) -> map; Hering.Report.write(report, path) -> :ok | {:error, term}",
+      "acceptance": "Test two branches on the same line, one hit, one zero => 1/2 = 50%; empty total => null; duplicate site IDs rejected; deterministic sorting and identical IDs for same source; relative paths and SHA256; exact counts as integers; invalid metadata rejected.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP02",
+      "priority": "P0",
+      "title": "Concurrent runtime and isolation",
+      "depends": [
+        "WP01"
+      ],
+      "paths": "lib/hering/runtime.ex; test/hering/runtime_test.exs",
+      "interfaces": "Hering.Runtime.start(site_ids) -> {:ok, run}; hit(run,id) -> :ok; snapshot(run) -> map; stop(run) -> :ok",
+      "acceptance": "Inventory includes zeros; 20 tasks x 1000 hits => 20000; isolated second run zero; reject unknown ID; stop and repeat does not leak data; no global shared counters between runs.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP03",
+      "priority": "P0",
+      "title": "First real source instrumentation and independent acceptance",
+      "depends": [
+        "WP01",
+        "WP02"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/session.ex; lib/mix/tasks/hering.contract.ex; test/hering/instrumenter_test.exs",
+      "interfaces": "Hering.Session.run_fixture(path,scenario) -> {:ok, report} | {:error, term}; mix hering.contract --fixture PATH --scenario NAME --out PATH",
+      "acceptance": "Real instrumented if and strict Boolean and/or (no duplicate evaluation); operator spans as fixture; both paths counted pre-execution. Execute independent oracle with all four scenarios. Add differential tests: RHS side-effect message absent when skipped, one message when evaluated; failing strict operand preserves BadBooleanError; exception from RHS propagates. Run clean fixture twice with identical inventory.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP04",
+      "priority": "P0",
+      "title": "Function, statement and line metrics",
+      "depends": [
+        "WP03"
+      ],
+      "paths": "lib/hering/instrumenter.ex; test/hering/function_statement_test.exs; harness/fixtures/ (owner-reviewed additions)",
+      "interfaces": "Hering.Instrumenter.inventory(source, path) -> {:ok, inventory} | {:error, term}",
+      "acceptance": "Functions counted on entry, including private and multi-clause; never-entered function has zero. Sequential expression entry counted even if raises; same-line two statements distinct. Independently authored expected site tables include untouched module; derive line from statement sites. No generated AST nodes misclassified.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP05",
+      "priority": "P0",
+      "title": "Source decisions and Boolean condition semantics",
+      "depends": [
+        "WP04"
+      ],
+      "paths": "lib/hering/instrumenter.ex; test/hering/decision_test.exs; harness/fixtures/ (owner-reviewed additions)",
+      "interfaces": "Same inventory/session contracts; branch and condition sites independent",
+      "acceptance": "Cover case/cond/with, unless, and/or/&&/|| and multi-clause outcomes or identify explicit unsupported sites. Fixture for A and B: (false,true) only A false, B skipped; (true,false) A true B false; (true,true) A true B true. Assert case unselected clauses zero; preserve truthy value of ||, match errors, with else behavior; independent expected counts in fixtures.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP06",
+      "priority": "P0",
+      "title": "Semantic fidelity and fail-closed unsupported constructs",
+      "depends": [
+        "WP05"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/session.ex; test/hering/fidelity_test.exs; docs/SUPPORT.md",
+      "interfaces": "Hering.Session.run_fixture/2 retains contract; strict mode rejects unsupported",
+      "acceptance": "Differential suite: guards with guard failures, macro expansion, receive timeout, try/rescue/after, tail recursion 100000 calls, thrown values and side effects; if unsupported classify exact source location/reason and strict fails. Baseline and instrumented outputs/messages/exceptions match, no silent exclusions. Mark matrices supported/unsupported by tested runtime.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP07",
+      "priority": "P0",
+      "title": "Mix lifecycle and project integration",
+      "depends": [
+        "WP06"
+      ],
+      "paths": "lib/mix/tasks/hering.ex; lib/hering/mix_adapter.ex; test/integration/mix_test.exs",
+      "interfaces": "mix hering [ExUnit options]; test_coverage: [tool: Hering.MixAdapter] where lifecycle verified",
+      "acceptance": "Run temporary real Mix project including uncalled module, dependency excluded explicitly, concurrent ExUnit tests, failing test exit nonzero, no production artifact mutation. Demonstrate actual integration on multiple compatible Elixir/OTP pairs; if --cover adapter can't be safe document and keep standalone task.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP08",
+      "priority": "P0",
+      "title": "Reports, gates and CI",
+      "depends": [
+        "WP07"
+      ],
+      "paths": "lib/hering/gate.ex; lib/hering/export/lcov.ex; lib/hering/export/cobertura.ex; lib/mix/tasks/hering.gate.ex; test/hering/gate_test.exs; .github/workflows/ci.yml",
+      "interfaces": "Hering.Gate.evaluate(report, policy) -> {:ok,map} | {:error,map}; mix hering.gate --report FILE; Hering.Export.Lcov.render(report) -> binary; Hering.Export.Cobertura.render(report) -> binary",
+      "acceptance": "95% exact boundary passes, 94.999% fails without rounding; incomplete required metric fails; zero denominator strict fails unless allowed; exit 3 for gate fail. Validate BRDA and XML branch totals with external parser. CI matrix runs format, compile, tests, oracle and artifact upload; no skipped verification after WP03.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP09",
+      "priority": "P1",
+      "title": "Diff and shard aggregation",
+      "depends": [
+        "WP08"
+      ],
+      "paths": "lib/hering/merge.ex; lib/hering/diff.ex; test/hering/merge_test.exs; test/hering/diff_test.exs",
+      "interfaces": "Hering.Merge.merge(reports) -> {:ok,report} | {:error,term}; Hering.Diff.evaluate(report, unified_diff) -> map",
+      "acceptance": "Two shards sum counts not percentages; mismatched hashes rejected; changed branch 1/2 fails 100% threshold; removed lines not counted; rename, multiline decision span and no changed executable sites explicitly classified; same result regardless merge order.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP10",
+      "priority": "P1",
+      "title": "Agent-facing evidence and robustness",
+      "depends": [
+        "WP09"
+      ],
+      "paths": "lib/hering/diagnostics.ex; docs/AGENT_INTEGRATION.md; test/integration/agent_test.exs",
+      "interfaces": "Hering.Diagnostics.uncovered(report) -> list; stable JSON output",
+      "acceptance": "Uncovered records include file, source span, decision/outcome and count; machine-readable gate result and distinct exit codes; deterministic under 10 repeated runs; kill seeded wrong-denominator and swapped-branch mutants; document latency/memory benchmark results, no invented targets.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP11",
+      "priority": "P2",
+      "title": "MC/DC feasibility and additional BEAM languages",
+      "depends": [
+        "WP10"
+      ],
+      "paths": "docs/adr/0002-mcdc.md; docs/adr/0003-erlang-gleam.md",
+      "interfaces": "Research only; no public capability claims",
+      "acceptance": "Enumerate independent condition influence for A and B, short circuit and masking; document viable MC/DC semantics, source mapping for Erlang/Gleam and independent oracle requirements. Separate owner-approved implementation plan before code.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    }
+  ]
+}
+

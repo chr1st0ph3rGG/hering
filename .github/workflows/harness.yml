@@ -1,0 +1,15 @@
+name: Acceptance harness
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 harness/check.py --self-test
+      - name: Confirm fixture and manifest syntax
+        run: |
+          python3 -m json.tool harness/fixtures/decisions.json > /dev/null
+          python3 -m json.tool harness/work-packages.json > /dev/null
+
