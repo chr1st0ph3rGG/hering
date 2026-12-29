@@ -53,6 +53,7 @@ defmodule Hering.Instrumenter do
   @type instrumented :: %{
           ast: Macro.t(),
           module: module(),
+          modules: [module()],
           sites: [map()],
           unsupported: [map()]
         }
@@ -101,20 +102,18 @@ defmodule Hering.Instrumenter do
         unsupported = state.unsupported |> Enum.reverse() |> sort_unsupported()
 
         case module_names(instrumented_ast) do
-          [module] ->
+          [] ->
+            {:error, :no_module_defined}
+
+          [module | _] = modules ->
             {:ok,
              %{
                ast: instrumented_ast,
                module: module,
+               modules: modules,
                sites: sites,
                unsupported: unsupported
              }}
-
-          [] ->
-            {:error, :no_module_defined}
-
-          modules ->
-            {:error, {:multiple_modules, modules}}
         end
       rescue
         exception in ArgumentError ->
