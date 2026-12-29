@@ -7,12 +7,7 @@ defmodule Hering.AgentIntegrationTest do
 
   defp fixture_report(scenario) do
     assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", scenario)
-
-    Map.put(
-      report,
-      "completeness",
-      Map.new(~w(line statement function branch condition), &{&1, "complete"})
-    )
+    report
   end
 
   defp tmp_path(name) do
@@ -42,7 +37,7 @@ defmodule Hering.AgentIntegrationTest do
       report = fixture_report("then")
       uncovered = Diagnostics.uncovered(report)
 
-      assert length(uncovered) == 24
+      assert length(uncovered) == 22
 
       for record <- uncovered do
         assert is_binary(record["id"])
@@ -69,7 +64,7 @@ defmodule Hering.AgentIntegrationTest do
 
       assert Enum.any?(uncovered, fn record ->
                record["kind"] == "condition" and record["line"] == 12 and
-                 record["column"] == 14 and record["outcome"] == "false"
+                 record["column"] == 5 and record["outcome"] == "false"
              end)
 
       assert Enum.any?(uncovered, fn record ->
@@ -118,7 +113,46 @@ defmodule Hering.AgentIntegrationTest do
 
   describe "machine-readable gate results and exit codes" do
     test "pass, gate failure and usage/infrastructure errors have distinct exit codes" do
-      report = fixture_report("short_eval")
+      source = """
+      defmodule HeringGateFixture do
+        def run(flag) do
+          helper(flag)
+
+          if flag do
+            :yes
+          else
+            :no
+          end
+        end
+
+        defp helper(value) do
+          _ = value
+          :ok
+        end
+
+        def unused(x) do
+          case x do
+            1 -> :one
+            2 -> :two
+          end
+        end
+      end
+      """
+
+      assert {:ok, report} =
+               (case Session.start_source(source, "test/fixtures/gate_fixture.ex") do
+                  {:ok, session} ->
+                    try do
+                      result = apply(session.module, :run, ["short_eval"])
+                      Session.finish(session, result)
+                    after
+                      Session.stop(session)
+                    end
+
+                  error ->
+                    error
+                end)
+
       report_path = tmp_path("report.json")
       :ok = Report.write(report, report_path)
 
@@ -201,7 +235,7 @@ defmodule Hering.AgentIntegrationTest do
   describe "seeded mutants" do
     test "wrong-denominator mutant is rejected by report consistency checks" do
       report = fixture_report("then")
-      policy = %{thresholds: %{"branch" => 10}, required: ["branch"]}
+      policy = %{thresholds: %{"branch" => 10}, required: ["branch"], strict_unsupported: false}
       assert {:ok, _} = Gate.evaluate(report, policy)
 
       wrong_denominator =
@@ -219,7 +253,7 @@ defmodule Hering.AgentIntegrationTest do
 
       # Evidence comes from the site inventory, so it is not fooled by a
       # fabricated summary denominator.
-      assert length(Diagnostics.uncovered(wrong_denominator)) == 24
+      assert length(Diagnostics.uncovered(wrong_denominator)) == 22
 
       mutant_path = tmp_path("wrong_denominator.json")
       File.write!(mutant_path, JSON.encode!(wrong_denominator))
@@ -305,7 +339,12 @@ defmodule Hering.AgentIntegrationTest do
       # A gate over branch threshold does not distinguish the two reports,
       # but the outcome-level evidence does: this is the seed the acceptance
       # table in harness/fixtures/decisions.json kills.
-      policy = %{thresholds: %{"branch" => 80}, required: ["branch"]}
+      policy = %{
+        thresholds: %{"branch" => 80},
+        required: ["branch"],
+        strict_unsupported: false
+      }
+
       assert {:error, original_result} = Gate.evaluate(report, policy)
       assert {:error, mutant_result} = Gate.evaluate(swapped, policy)
       assert original_result["metrics"]["branch"] == mutant_result["metrics"]["branch"]

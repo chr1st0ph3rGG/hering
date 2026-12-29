@@ -44,7 +44,17 @@ defmodule Hering.InstrumenterTest do
         runtime_ids = Enum.map(Enum.reject(session.sites, &(&1["kind"] == "line")), & &1["id"])
         assert Runtime.snapshot(session.run) == Map.new(runtime_ids, &{&1, 0})
 
-        assert session.unsupported == []
+        assert session.unsupported ==
+                 [
+                   %{
+                     "kind" => "condition",
+                     "line" => 12,
+                     "column" => 14,
+                     "file" => @fixture,
+                     "reason" =>
+                       "tail-position condition result is not instrumented; reported unsupported"
+                   }
+                 ]
       after
         Session.stop(session)
       end
@@ -99,16 +109,16 @@ defmodule Hering.InstrumenterTest do
                  "percent" => 100 * covered / 4
                }
 
-        expected_condition_covered =
-          %{"then" => 1, "else" => 1, "short_skip" => 1, "short_eval" => 2}[scenario]
+        expected_condition_covered = 1
 
         assert report["summary"]["condition"] == %{
                  "covered" => expected_condition_covered,
-                 "total" => 6,
-                 "percent" => 100 * expected_condition_covered / 6
+                 "total" => 4,
+                 "percent" => 100 * expected_condition_covered / 4
                }
 
-        assert report["unsupported"] == []
+        assert [%{"kind" => "condition", "line" => 12, "column" => 14}] =
+                 report["unsupported"]
       end
     end
 
@@ -299,13 +309,22 @@ defmodule Hering.InstrumenterTest do
 
   describe "explicit per-metric completeness evidence" do
     test "clean accepted subset reports complete per metric in inventory and report" do
-      assert {:ok, inventory} = Hering.Instrumenter.inventory(fixture_source(), @fixture)
+      source = """
+      defmodule HeringCompleteness.Clean do
+        def run(flag), do: if(flag, do: :yes, else: :no)
+      end
+      """
+
+      assert {:ok, inventory} =
+               Hering.Instrumenter.inventory(source, "test/fixtures/completeness_clean.ex")
+
       complete = Map.new(~w(line statement function branch condition), &{&1, "complete"})
       assert inventory["completeness"] == complete
 
-      {:ok, session} = Session.start_source(fixture_source(), @fixture)
+      {:ok, session} = Session.start_source(source, "test/fixtures/completeness_clean.ex")
 
       try do
+        assert apply(session.module, :run, [true]) === :yes
         {:ok, report} = Session.finish(session, :manual)
         assert report["completeness"] == complete
 

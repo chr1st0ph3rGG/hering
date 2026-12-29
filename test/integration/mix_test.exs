@@ -53,7 +53,7 @@ defmodule Hering.MixIntegrationTest do
         end
       end
 
-      def both(a, b), do: a and b
+      def both(a, b), do: _ = a and b
 
       def slow_bump(0), do: :done
 

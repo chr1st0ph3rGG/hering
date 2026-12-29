@@ -248,6 +248,13 @@ defmodule Hering.FidelityTest do
     |> Enum.sum()
   end
 
+  defp line_hits(report, kind, line, outcome) do
+    report["sites"]
+    |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line and &1["outcome"] == outcome))
+    |> Enum.map(& &1["hits"])
+    |> Enum.sum()
+  end
+
   defp exception_message(fun) do
     fun.()
     flunk("expected an exception")
@@ -471,12 +478,20 @@ defmodule Hering.FidelityTest do
   end
 
   describe "strict mode" do
-    test "accepts the clean decisions fixture without unsupported entries" do
-      assert {:ok, report} =
-               Session.run_fixture("harness/fixtures/decisions.ex", "then", strict: true)
+    test "accepts a clean accepted source without unsupported entries" do
+      source = """
+      defmodule HeringWP20.StrictClean do
+        def run(flag), do: if(flag, do: :yes, else: :no)
+      end
+      """
 
+      assert {:ok, session} =
+               Session.start_source(source, "test/fixtures/wp20_strict_clean.ex", strict: true)
+
+      result = apply(session.module, :run, [true])
+      assert {:ok, report} = Session.finish(session, result)
       assert report["unsupported"] == []
-      assert report["result"] === "yes"
+      assert report["result"] === :yes
     end
   end
 
@@ -495,7 +510,7 @@ defmodule Hering.FidelityTest do
           end
         end
 
-        def strict(value), do: value and true
+        def strict(value), do: _ = value and true
       end
       """
 
@@ -861,6 +876,239 @@ defmodule Hering.FidelityTest do
 
       assert status == 0, output
       assert output =~ "REGISTRY_LOSS_OK"
+    end
+  end
+
+  describe "tail-position semantics" do
+    @wp20_bool_source """
+    defmodule HeringWP20.TailBoolean do
+      def strict_and(n), do: n > 0 and strict_and(n - 1)
+      def strict_or(n), do: n <= 0 or strict_or(n - 1)
+      def truthy_and(n), do: n > 0 && truthy_and(n - 1)
+      def truthy_or(n), do: n <= 0 || truthy_or(n - 1)
+    end
+    """
+
+    @wp20_nested_source """
+    defmodule HeringWP20.TailNested do
+      def nested_if(n) do
+        if n > 0, do: nested_if(n - 1), else: :if_done
+      end
+      def nested_case(n) do
+        case n do
+          0 -> :case_done
+          _ -> nested_case(n - 1)
+        end
+      end
+      def nested_cond(n) do
+        cond do
+          n == 0 -> :cond_done
+          true -> nested_cond(n - 1)
+        end
+      end
+      def even?(0), do: true
+      def even?(n), do: n > 0 && odd?(n - 1)
+      def odd?(0), do: false
+      def odd?(n), do: n > 0 && even?(n - 1)
+    end
+    """
+
+    @wp20_exception_source """
+    defmodule HeringWP20.TailExceptions do
+      def raise_at(0), do: raise(ArgumentError, "tail boom")
+      def raise_at(n), do: n > 0 && raise_at(n - 1)
+      def throw_at(0), do: throw(:tail_throw)
+      def throw_at(n), do: n > 0 && throw_at(n - 1)
+      def exit_at(0), do: exit(:tail_exit)
+      def exit_at(n), do: n > 0 && exit_at(n - 1)
+    end
+    """
+
+    @wp20_probe_source """
+    defmodule HeringWP20.TailProbe do
+      def loop(n) do
+        stack = elem(Process.info(self(), :stack_size), 1)
+        heap = elem(Process.info(self(), :total_heap_size), 1)
+
+        if stack > Process.get(:max_stack, 0) do
+          Process.put(:max_stack, stack)
+        end
+
+        if heap > Process.get(:max_heap, 0) do
+          Process.put(:max_heap, heap)
+        end
+
+        n > 0 && loop(n - 1)
+      end
+    end
+    """
+
+    defp measure_tail(module, depth) do
+      parent = self()
+      tag = make_ref()
+
+      pid =
+        spawn(fn ->
+          Process.put(:max_stack, 0)
+          Process.put(:max_heap, 0)
+          _ = apply(module, :loop, [depth])
+          send(parent, {tag, self(), Process.get(:max_stack), Process.get(:max_heap)})
+        end)
+
+      ref = Process.monitor(pid)
+
+      receive do
+        {^tag, ^pid, stack, heap} ->
+          Process.demonitor(ref, [:flush])
+          %{stack: stack, heap: heap}
+
+        {:DOWN, ^ref, :process, ^pid, reason} ->
+          flunk("tail probe process crashed at depth #{depth}: #{inspect(reason)}")
+      after
+        20_000 -> flunk("tail probe timed out at depth #{depth}")
+      end
+    end
+
+    test "strict and truthy Boolean tail recursion keeps exact supported counts and marks right conditions unavailable" do
+      report =
+        assert_same(
+          @wp20_bool_source,
+          "test/fixtures/wp20_tail_boolean.ex",
+          HeringWP20.TailBoolean,
+          fn mod ->
+            {
+              mod.strict_and(100_000),
+              mod.strict_or(100_000),
+              mod.truthy_and(100_000),
+              mod.truthy_or(100_000)
+            }
+          end
+        )
+
+      assert function_hits(report) == %{2 => 100_001, 3 => 100_001, 4 => 100_001, 5 => 100_001}
+
+      for line <- 2..5 do
+        assert line_statement_hits(report, line) == 100_001
+        assert line_hits(report, "branch", line, "evaluated") == 100_000
+        assert line_hits(report, "branch", line, "skipped") == 1
+      end
+
+      assert line_hits(report, "condition", 2, "true") == 100_000
+      assert line_hits(report, "condition", 2, "false") == 1
+      assert line_hits(report, "condition", 3, "true") == 1
+      assert line_hits(report, "condition", 3, "false") == 100_000
+      assert line_hits(report, "condition", 4, "true") == 100_000
+      assert line_hits(report, "condition", 4, "false") == 1
+      assert line_hits(report, "condition", 5, "true") == 1
+      assert line_hits(report, "condition", 5, "false") == 100_000
+
+      tail_conditions = unsupported_where(report, "condition", "tail-position")
+      assert tail_conditions == [{2, 36}, {3, 35}, {4, 35}, {5, 35}]
+      assert report["completeness"]["condition"] == "incomplete"
+      assert report["completeness"]["branch"] == "complete"
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(
+                 @wp20_bool_source,
+                 "test/fixtures/wp20_tail_boolean.ex",
+                 strict: true
+               )
+
+      assert Enum.all?(entries, &(&1["kind"] == "condition" and &1["reason"] =~ "tail-position"))
+    end
+
+    test "nested if/case/cond and mutual recursion remain tail-recursive with exact counts" do
+      report =
+        assert_same(
+          @wp20_nested_source,
+          "test/fixtures/wp20_tail_nested.ex",
+          HeringWP20.TailNested,
+          fn mod ->
+            {
+              mod.nested_if(100_000),
+              mod.nested_case(100_000),
+              mod.nested_cond(100_000),
+              mod.even?(100_000),
+              mod.odd?(100_000)
+            }
+          end
+        )
+
+      assert function_hits(report)[2] == 100_001
+      assert function_hits(report)[5] == 100_001
+      assert function_hits(report)[11] == 100_001
+      assert function_hits(report)[17] == 1
+      assert function_hits(report)[18] == 100_000
+      assert function_hits(report)[19] == 1
+      assert function_hits(report)[20] == 100_000
+
+      selected = fn line -> line_hits(report, "branch", line, "selected") end
+      assert selected.(7) == 1
+      assert selected.(8) == 100_000
+      assert selected.(13) == 1
+      assert selected.(14) == 100_000
+
+      assert unsupported_where(report, "condition", "tail-position") == [{18, 30}, {20, 29}]
+      assert report["completeness"]["condition"] == "incomplete"
+    end
+
+    test "exception outcomes and messages are preserved through tail-position recursion" do
+      assert_same(
+        @wp20_exception_source,
+        "test/fixtures/wp20_tail_exceptions.ex",
+        HeringWP20.TailExceptions,
+        fn mod -> mod.raise_at(100_000) end
+      )
+
+      assert_same(
+        @wp20_exception_source,
+        "test/fixtures/wp20_tail_exceptions.ex",
+        HeringWP20.TailExceptions,
+        fn mod -> mod.throw_at(100_000) end
+      )
+
+      assert_same(
+        @wp20_exception_source,
+        "test/fixtures/wp20_tail_exceptions.ex",
+        HeringWP20.TailExceptions,
+        fn mod -> mod.exit_at(100_000) end
+      )
+    end
+
+    test "instrumented tail recursion keeps constant stack and bounded heap growth" do
+      module = HeringWP20.TailProbe
+      baseline_file = "wp20_tail_probe_baseline.ex"
+
+      purge(module)
+
+      baseline =
+        try do
+          [{^module, _}] = Code.compile_string(@wp20_probe_source, baseline_file)
+          {measure_tail(module, 10_000), measure_tail(module, 100_000)}
+        after
+          purge(module)
+        end
+
+      assert {:ok, session} =
+               Session.start_source(@wp20_probe_source, "test/fixtures/wp20_tail_probe.ex")
+
+      instrumented =
+        try do
+          measurements = {measure_tail(module, 10_000), measure_tail(module, 100_000)}
+          assert {:ok, report} = Session.finish(session, :probe)
+          assert report["completeness"]["condition"] == "incomplete"
+          measurements
+        after
+          Session.stop(session)
+        end
+
+      {base_10k, base_100k} = baseline
+      {inst_10k, inst_100k} = instrumented
+
+      assert base_100k.stack <= base_10k.stack + 256
+      assert inst_100k.stack <= inst_10k.stack + 256
+      assert inst_100k.stack <= base_100k.stack + 512
+      assert inst_100k.heap <= max(inst_10k.heap * 4, inst_10k.heap + 500_000)
     end
   end
 end

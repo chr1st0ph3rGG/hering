@@ -57,24 +57,24 @@ defmodule Hering.DecisionTest do
 
   @truthy_source """
   defmodule HeringDecision.TruthyOps do
-    def band(a, b), do: a && b
-    def bor(a, b), do: a || b
-    def lazy(a), do: a || boom()
+    def band(a, b), do: _ = a && b
+    def bor(a, b), do: _ = a || b
+    def lazy(a), do: _ = a || boom()
     defp boom, do: raise "rhs"
   end
   """
 
   @strict_source """
   defmodule HeringDecision.StrictOps do
-    def band(a, b), do: a and b
-    def bor(a, b), do: a or b
+    def band(a, b), do: _ = a and b
+    def bor(a, b), do: _ = a or b
   end
   """
 
   @strict_lazy_source """
   defmodule HeringDecision.StrictLazy do
-    def run_and(a), do: a and boom()
-    def run_or(a), do: a or boom()
+    def run_and(a), do: _ = a and boom()
+    def run_or(a), do: _ = a or boom()
     defp boom, do: raise "rhs"
   end
   """
@@ -361,28 +361,28 @@ defmodule Hering.DecisionTest do
       assert {:ok, inventory} = Instrumenter.inventory(@truthy_source, "test/fixtures/truthy.ex")
 
       assert Map.take(outcomes(inventory, "branch"), [
-               {2, 25, "evaluated"},
-               {2, 25, "skipped"},
-               {3, 24, "evaluated"},
-               {3, 24, "skipped"}
+               {2, 29, "evaluated"},
+               {2, 29, "skipped"},
+               {3, 28, "evaluated"},
+               {3, 28, "skipped"}
              ]) == %{
-               {2, 25, "evaluated"} => 0,
-               {2, 25, "skipped"} => 0,
-               {3, 24, "evaluated"} => 0,
-               {3, 24, "skipped"} => 0
+               {2, 29, "evaluated"} => 0,
+               {2, 29, "skipped"} => 0,
+               {3, 28, "evaluated"} => 0,
+               {3, 28, "skipped"} => 0
              }
 
       conds = outcomes(inventory, "condition")
 
       for key <- [
-            {2, 23, "true"},
-            {2, 23, "false"},
-            {2, 28, "true"},
-            {2, 28, "false"},
-            {3, 22, "true"},
-            {3, 22, "false"},
-            {3, 27, "true"},
-            {3, 27, "false"}
+            {2, 27, "true"},
+            {2, 27, "false"},
+            {2, 32, "true"},
+            {2, 32, "false"},
+            {3, 26, "true"},
+            {3, 26, "false"},
+            {3, 31, "true"},
+            {3, 31, "false"}
           ] do
         assert conds[key] == 0
       end
@@ -395,12 +395,12 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === false
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 1
-      assert outcomes(report, "branch")[{2, 25, "evaluated"}] == 0
-      assert outcomes(report, "condition")[{2, 23, "false"}] == 1
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 0
-      assert outcomes(report, "condition")[{2, 28, "true"}] == 0
-      assert outcomes(report, "condition")[{2, 28, "false"}] == 0
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "evaluated"}] == 0
+      assert outcomes(report, "condition")[{2, 27, "false"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 0
+      assert outcomes(report, "condition")[{2, 32, "true"}] == 0
+      assert outcomes(report, "condition")[{2, 32, "false"}] == 0
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod ->
@@ -408,10 +408,10 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === false
-      assert outcomes(report, "branch")[{2, 25, "evaluated"}] == 1
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 0
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 1
-      assert outcomes(report, "condition")[{2, 28, "false"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "evaluated"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 0
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 32, "false"}] == 1
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod ->
@@ -419,9 +419,9 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === true
-      assert outcomes(report, "branch")[{2, 25, "evaluated"}] == 1
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 1
-      assert outcomes(report, "condition")[{2, 28, "true"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "evaluated"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 32, "true"}] == 1
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod ->
@@ -429,8 +429,8 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === 5
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 1
-      assert outcomes(report, "condition")[{2, 28, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 32, "true"}] == 1
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod ->
@@ -438,10 +438,10 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === nil
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 1
-      assert outcomes(report, "condition")[{2, 23, "false"}] == 1
-      assert outcomes(report, "condition")[{2, 28, "true"}] == 0
-      assert outcomes(report, "condition")[{2, 28, "false"}] == 0
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "false"}] == 1
+      assert outcomes(report, "condition")[{2, 32, "true"}] == 0
+      assert outcomes(report, "condition")[{2, 32, "false"}] == 0
     end
 
     test "|| preserves the truthy left value and short-circuits on it" do
@@ -449,27 +449,27 @@ defmodule Hering.DecisionTest do
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod -> mod.bor(0, 5) end)
 
       assert result === 0
-      assert outcomes(report, "branch")[{3, 24, "skipped"}] == 1
-      assert outcomes(report, "branch")[{3, 24, "evaluated"}] == 0
-      assert outcomes(report, "condition")[{3, 22, "true"}] == 1
-      assert outcomes(report, "condition")[{3, 27, "true"}] == 0
+      assert outcomes(report, "branch")[{3, 28, "skipped"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "evaluated"}] == 0
+      assert outcomes(report, "condition")[{3, 26, "true"}] == 1
+      assert outcomes(report, "condition")[{3, 31, "true"}] == 0
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod -> mod.bor(nil, 5) end)
 
       assert result === 5
-      assert outcomes(report, "branch")[{3, 24, "evaluated"}] == 1
-      assert outcomes(report, "branch")[{3, 24, "skipped"}] == 0
-      assert outcomes(report, "condition")[{3, 22, "false"}] == 1
-      assert outcomes(report, "condition")[{3, 27, "true"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "evaluated"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "skipped"}] == 0
+      assert outcomes(report, "condition")[{3, 26, "false"}] == 1
+      assert outcomes(report, "condition")[{3, 31, "true"}] == 1
 
       {result, report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod -> mod.bor(false, nil) end)
 
       assert result === nil
-      assert outcomes(report, "branch")[{3, 24, "evaluated"}] == 1
-      assert outcomes(report, "condition")[{3, 22, "false"}] == 1
-      assert outcomes(report, "condition")[{3, 27, "false"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "evaluated"}] == 1
+      assert outcomes(report, "condition")[{3, 26, "false"}] == 1
+      assert outcomes(report, "condition")[{3, 31, "false"}] == 1
 
       {result, _report} =
         run_capture(@truthy_source, "test/fixtures/truthy.ex", fn mod -> mod.lazy(:value) end)
@@ -498,10 +498,10 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === false
-      assert outcomes(report, "branch")[{2, 25, "evaluated"}] == 1
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 0
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 1
-      assert outcomes(report, "condition")[{2, 29, "false"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "evaluated"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 0
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 33, "false"}] == 1
 
       {result, report} =
         run_capture(@strict_source, "test/fixtures/strict.ex", fn mod ->
@@ -509,18 +509,18 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === false
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 1
-      assert outcomes(report, "branch")[{2, 25, "evaluated"}] == 0
-      assert outcomes(report, "condition")[{2, 23, "false"}] == 1
-      assert outcomes(report, "condition")[{2, 29, "true"}] == 0
-      assert outcomes(report, "condition")[{2, 29, "false"}] == 0
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 1
+      assert outcomes(report, "branch")[{2, 29, "evaluated"}] == 0
+      assert outcomes(report, "condition")[{2, 27, "false"}] == 1
+      assert outcomes(report, "condition")[{2, 33, "true"}] == 0
+      assert outcomes(report, "condition")[{2, 33, "false"}] == 0
 
       {result, report} =
         run_capture(@strict_source, "test/fixtures/strict.ex", fn mod -> mod.band(true, 5) end)
 
       assert result === 5
-      assert outcomes(report, "condition")[{2, 23, "true"}] == 1
-      assert outcomes(report, "condition")[{2, 29, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "true"}] == 1
+      assert outcomes(report, "condition")[{2, 33, "true"}] == 1
 
       {result, report} =
         run_capture(@strict_source, "test/fixtures/strict.ex", fn mod ->
@@ -528,9 +528,9 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === nil
-      assert outcomes(report, "branch")[{3, 24, "evaluated"}] == 1
-      assert outcomes(report, "condition")[{3, 22, "false"}] == 1
-      assert outcomes(report, "condition")[{3, 27, "false"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "evaluated"}] == 1
+      assert outcomes(report, "condition")[{3, 26, "false"}] == 1
+      assert outcomes(report, "condition")[{3, 31, "false"}] == 1
     end
 
     test "non-boolean left operand preserves BadBooleanError without recorded outcomes" do
@@ -574,10 +574,10 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === false
-      assert outcomes(report, "branch")[{2, 25, "skipped"}] == 1
-      assert outcomes(report, "condition")[{2, 23, "false"}] == 1
-      assert outcomes(report, "condition")[{2, 29, "true"}] == 0
-      assert outcomes(report, "condition")[{2, 29, "false"}] == 0
+      assert outcomes(report, "branch")[{2, 29, "skipped"}] == 1
+      assert outcomes(report, "condition")[{2, 27, "false"}] == 1
+      assert outcomes(report, "condition")[{2, 33, "true"}] == 0
+      assert outcomes(report, "condition")[{2, 33, "false"}] == 0
 
       {result, report} =
         run_capture(@strict_lazy_source, "test/fixtures/strict_lazy.ex", fn mod ->
@@ -585,9 +585,9 @@ defmodule Hering.DecisionTest do
         end)
 
       assert result === true
-      assert outcomes(report, "branch")[{3, 24, "skipped"}] == 1
-      assert outcomes(report, "branch")[{3, 24, "evaluated"}] == 0
-      assert outcomes(report, "condition")[{3, 22, "true"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "skipped"}] == 1
+      assert outcomes(report, "branch")[{3, 28, "evaluated"}] == 0
+      assert outcomes(report, "condition")[{3, 26, "true"}] == 1
 
       baseline = exception_message(fn -> true and raise("rhs") end)
 
@@ -691,6 +691,58 @@ defmodule Hering.DecisionTest do
       assert result === :piped_no
       assert outcomes(report, "branch")[{3, 39, "then"}] == 0
       assert outcomes(report, "branch")[{3, 39, "else"}] == 1
+    end
+  end
+
+  describe "tail-position decisions" do
+    @tail_source """
+    defmodule HeringDecision.TailBoolean do
+      def loop(n), do: n > 0 && loop(n - 1)
+      def measure(n) do
+        x = n > 0 && n < 10
+        x
+      end
+    end
+    """
+
+    test "tail right condition is explicitly unsupported while branch and non-tail conditions stay measurable" do
+      {_result, report} =
+        run_capture(@tail_source, "test/fixtures/tail_decision.ex", fn mod ->
+          {mod.loop(0), mod.measure(5)}
+        end)
+
+      hits = fn kind, line, outcome ->
+        report["sites"]
+        |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line and &1["outcome"] == outcome))
+        |> Enum.map(& &1["hits"])
+        |> Enum.sum()
+      end
+
+      assert hits.("branch", 2, "evaluated") == 0
+      assert hits.("branch", 2, "skipped") == 1
+      assert hits.("condition", 2, "true") == 0
+      assert hits.("condition", 2, "false") == 1
+
+      assert Enum.filter(report["sites"], &(&1["kind"] == "condition" and &1["line"] == 2))
+             |> length() == 2
+
+      assert hits.("branch", 4, "evaluated") == 1
+      assert hits.("branch", 4, "skipped") == 0
+      assert hits.("condition", 4, "true") == 2
+      assert hits.("condition", 4, "false") == 0
+
+      assert Enum.map(
+               Enum.filter(report["unsupported"], &(&1["kind"] == "condition")),
+               &{&1["line"], &1["reason"] =~ "tail-position"}
+             ) == [{2, true}]
+
+      assert report["completeness"]["condition"] == "incomplete"
+      assert report["completeness"]["branch"] == "complete"
+
+      assert {:error, {:unsupported, [entry]}} =
+               Session.start_source(@tail_source, "test/fixtures/tail_decision.ex", strict: true)
+
+      assert entry["kind"] == "condition" and entry["line"] == 2
     end
   end
 end
