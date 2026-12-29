@@ -36,11 +36,27 @@ defmodule Hering.ProtocolNestedModuleTest do
     defimpl HeringTestNested.Shape, for: Integer do
       def area(value), do: if(value > 0, do: value * 2, else: 0)
     end
+
+    defmodule HeringTestNested.QuotedImpl do
+      defmacro define(module) do
+        quote do
+          defimpl HeringTestNested.Shape, for: unquote(module) do
+            def area(value), do: value
+          end
+        end
+      end
+    end
     """
 
     assert {:ok, instrumented} = Instrumenter.instrument(source, "lib/shape.ex", "tok")
     assert HeringTestNested.Shape in instrumented.modules
     assert HeringTestNested.Shape.Integer in instrumented.modules
+    assert HeringTestNested.QuotedImpl in instrumented.modules
+
+    refute Enum.any?(
+             instrumented.modules,
+             &(Atom.to_string(&1) =~ "Shape." and &1 != HeringTestNested.Shape.Integer)
+           )
 
     compiled =
       Instrumenter.to_compilable(instrumented.ast)
