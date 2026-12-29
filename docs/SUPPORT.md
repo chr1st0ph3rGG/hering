@@ -71,3 +71,37 @@ before expansion. The benchmark also classifies the difference between OTP
 compile-time macro expansion) explicitly in
 `docs/ECOSYSTEM_BENCHMARK.md`; those differences are not silently dropped or
 reported as fully covered.
+
+## Compilation lifecycle and worker isolation (WP17/WP18)
+
+Standalone `mix hering` never instruments in the caller VM. The Mix task is a
+controller that starts one disposable BEAM worker with `MIX_ENV=test` and an
+isolated copy of the test build; the worker owns instrumentation and test
+execution, and the report is published atomically (`cover/hering.json`) only
+after normal worker completion and independent report validation. Stale
+reports are removed before each run; timeout (`HERING_WORKER_TIMEOUT_MS`,
+default 900000 ms, exit 124), worker crash and compile/instrumentation failure
+publish nothing.
+
+Inside the worker, project sources are instrumented in memory and compiled
+once through the Mix compiler's normal dependency scheduling. A temporary
+compile mirror contains one wrapper per project source; each wrapper calls
+`Code.compile_quoted/2` on the original instrumented AST with the original
+absolute source path, and the worker project's `elixirc_paths` point to that
+mirror for the single `mix compile` pass. This preserves baseline semantics for
+reverse-alphabetical macro/struct/`@before_compile` hook/protocol
+dependencies, multiple modules per file, custom `elixirc_paths`, compile-time
+side-effect counts (compiled once per build, not twice), source paths
+(`__ENV__.file`/`__DIR__`) and protocol implementations. Report source hashes
+and paths always come from the original source bytes; dependency sources under
+`deps/` are excluded. `Hering.Runtime` is excluded from instrumentation and
+compiled uninstrumented so injected calls are valid. Clean repeated builds
+yield the same source inventory.
+
+Lifecycle combinations without a supported compiler integration are rejected
+conservatively (no approximation): umbrella projects, non-standard
+`:compilers`, and custom `:parser_options` in `elixirc_options` fail
+instrumentation with an `unsupported_lifecycle` error and no report is
+published. `mix test --cover` with `Hering.MixAdapter` and the in-process
+`Hering.Session` fixture APIs remain compatibility/single-fixture interfaces;
+they do not provide VM-level isolation for concurrent same-module runs.
