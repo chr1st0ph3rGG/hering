@@ -50,10 +50,15 @@ defmodule Hering.Session do
     with {:ok, file_entry} <- file_entry(file, source),
          token = Runtime.new_token(),
          {:ok, instrumented} <- Instrumenter.instrument(source, file, token) do
-      if Keyword.get(opts, :strict, false) and instrumented.unsupported != [] do
-        {:error, {:unsupported, instrumented.unsupported}}
-      else
-        compile_instrumented(instrumented, token, compile_file, file_entry)
+      cond do
+        instrumented.modules != [instrumented.module] ->
+          {:error, {:multiple_modules, instrumented.modules}}
+
+        Keyword.get(opts, :strict, false) and instrumented.unsupported != [] ->
+          {:error, {:unsupported, instrumented.unsupported}}
+
+        true ->
+          compile_instrumented(instrumented, token, compile_file, file_entry)
       end
     end
   end
