@@ -26,10 +26,18 @@ defmodule Hering.Gate do
   threshold or policy evaluation; malformed or summary-only reports raise
   `ArgumentError` instead of being silently accepted.
 
+  Completeness is fail-closed: a required or thresholded metric must declare
+  `"complete"` in the report's `completeness` map. `"incomplete"` or
+  `"unknown"` fails the gate even when the supported-site percentage is 100%.
+  With `strict_unsupported: true` (default), non-required metrics must also be
+  complete; `strict_unsupported: false` relaxes only non-required,
+  non-thresholded metrics. Missing/malformed completeness metadata or a
+  `"complete"` claim contradicted by unsupported entries is invalid input.
+
   `evaluate/2` returns `{:ok, result}` when all checks pass and
   `{:error, result}` on gate failure. `result` is a machine-readable map with
-  `"passed"`, `"failures"`, `"metrics"` and `"unsupported"`. Invalid report or
-  policy metadata raises `ArgumentError`.
+  `"passed"`, `"failures"`, `"metrics"`, `"unsupported"` and `"completeness"`.
+  Invalid report or policy metadata raises `ArgumentError`.
   """
 
   alias Hering.Report
@@ -42,6 +50,7 @@ defmodule Hering.Gate do
     policy = normalize_policy(policy)
     summary = report["summary"]
     unsupported = report["unsupported"]
+    completeness = report["completeness"]
 
     required = MapSet.new(policy.required ++ Map.keys(policy.thresholds))
 
@@ -56,6 +65,7 @@ defmodule Hering.Gate do
           evaluate_metric(
             metric,
             Map.fetch!(summary, metric),
+            Map.fetch!(completeness, metric),
             unsupported_counts,
             MapSet.member?(required, metric),
             Map.get(policy.thresholds, metric),
@@ -71,13 +81,22 @@ defmodule Hering.Gate do
       "passed" => passed?,
       "failures" => failures,
       "metrics" => metric_results,
-      "unsupported" => length(unsupported)
+      "unsupported" => length(unsupported),
+      "completeness" => completeness
     }
 
     if passed?, do: {:ok, result}, else: {:error, result}
   end
 
-  defp evaluate_metric(metric, entry, unsupported_counts, required?, threshold, policy) do
+  defp evaluate_metric(
+         metric,
+         entry,
+         completeness,
+         unsupported_counts,
+         required?,
+         threshold,
+         policy
+       ) do
     covered = entry["covered"]
     total = entry["total"]
     percent = entry["percent"]
@@ -87,11 +106,20 @@ defmodule Hering.Gate do
 
     {reasons, passed?} =
       cond do
-        (required? or not is_nil(threshold)) and unsupported_count > 0 ->
+        checked? and (completeness == "incomplete" or unsupported_count > 0) ->
           {["incomplete_metric"], false}
+
+        checked? and completeness == "unknown" ->
+          {["unknown_completeness"], false}
 
         policy.strict_unsupported and unsupported_count > 0 ->
           {["unsupported_coverage"], false}
+
+        policy.strict_unsupported and completeness == "incomplete" ->
+          {["incomplete_metric"], false}
+
+        policy.strict_unsupported and completeness == "unknown" ->
+          {["unknown_completeness"], false}
 
         true ->
           check_counts(metric, covered, total, threshold_rational, checked?, policy)
@@ -103,6 +131,7 @@ defmodule Hering.Gate do
       "percent" => percent,
       "threshold" => threshold,
       "checked" => checked?,
+      "completeness" => completeness,
       "passed" => passed?,
       "failures" => reasons
     }

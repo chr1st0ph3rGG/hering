@@ -17,11 +17,24 @@ defmodule Hering.MergeTest do
     }
   end
 
+  @metrics ~w(line statement function branch condition)
+
   defp report(sites, opts \\ []) do
     files = Keyword.get(opts, :files, [@demo_file])
     unsupported = Keyword.get(opts, :unsupported, [])
     excluded = Keyword.get(opts, :excluded, [])
-    Report.build(files, sites, unsupported, excluded)
+
+    completeness =
+      Keyword.get_lazy(opts, :completeness, fn ->
+        Map.new(@metrics, fn metric ->
+          state =
+            if Enum.any?(unsupported, &(&1["kind"] == metric)), do: "incomplete", else: "complete"
+
+          {metric, state}
+        end)
+      end)
+
+    Report.build(files, sites, unsupported, excluded, completeness)
   end
 
   defp base_sites(hits_a, hits_b, function_hits) do
@@ -198,5 +211,57 @@ defmodule Hering.MergeTest do
       end)
 
     assert {:error, {:invalid_hits, _, 1.5}} = Merge.merge([float_hits])
+  end
+
+  test "merge aggregates completeness conservatively and rejects malformed completeness" do
+    complete = Map.new(~w(line statement function branch condition), &{&1, "complete"})
+    unknown = Map.new(~w(line statement function branch condition), &{&1, "unknown"})
+    incomplete = Map.put(complete, "branch", "incomplete")
+
+    shard_complete = report(base_sites(1, 0, 1), completeness: complete)
+    shard_unknown = report(base_sites(0, 1, 1), completeness: unknown)
+    shard_incomplete = report(base_sites(1, 1, 1), completeness: incomplete)
+
+    assert {:ok, merged_complete} = Merge.merge([shard_complete, shard_complete])
+    assert merged_complete["schema_version"] == 1
+    assert merged_complete["completeness"] == complete
+
+    assert {:ok, merged_unknown} = Merge.merge([shard_complete, shard_unknown])
+    assert merged_unknown["completeness"] == unknown
+
+    assert {:ok, merged_incomplete} =
+             Merge.merge([shard_complete, shard_unknown, shard_incomplete])
+
+    assert merged_incomplete["completeness"] ==
+             Map.new(complete, fn {metric, _} ->
+               state = if metric == "branch", do: "incomplete", else: "unknown"
+               {metric, state}
+             end)
+
+    assert {:ok, reordered} = Merge.merge([shard_incomplete, shard_unknown, shard_complete])
+    assert reordered == merged_incomplete
+
+    missing_completeness = Map.delete(shard_complete, "completeness")
+    assert {:error, {:invalid_report, _}} = Merge.merge([missing_completeness])
+
+    bad_value = Map.put(shard_complete, "completeness", Map.put(complete, "line", "probably"))
+    assert {:error, {:invalid_report, _}} = Merge.merge([bad_value])
+
+    bad_key = Map.put(shard_complete, "completeness", Map.delete(complete, "condition"))
+    assert {:error, {:invalid_report, _}} = Merge.merge([bad_key])
+
+    unsupported_shard = report(base_sites(1, 0, 1), unsupported: [location("condition", "guard")])
+    contradicted = Map.put(unsupported_shard, "completeness", complete)
+    assert {:error, {:invalid_report, _}} = Merge.merge([contradicted])
+  end
+
+  defp location(kind, reason) do
+    %{
+      "file" => "lib/demo.ex",
+      "line" => 1,
+      "column" => 1,
+      "kind" => kind,
+      "reason" => reason
+    }
   end
 end

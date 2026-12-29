@@ -7,7 +7,12 @@ defmodule Hering.AgentIntegrationTest do
 
   defp fixture_report(scenario) do
     assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", scenario)
-    report
+
+    Map.put(
+      report,
+      "completeness",
+      Map.new(~w(line statement function branch condition), &{&1, "complete"})
+    )
   end
 
   defp tmp_path(name) do
