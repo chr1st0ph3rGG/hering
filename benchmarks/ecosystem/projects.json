@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "benchmark": "hering-ecosystem",
+  "profiles": {
+    "core": ["required"],
+    "full": ["required", "extended"]
+  },
+  "runtimes": [
+    {
+      "id": "elixir-1.18.4-otp-27.3.4",
+      "elixir": "1.18.4",
+      "otp": "27.3.4",
+      "otp_release": "27"
+    },
+    {
+      "id": "elixir-1.20.5-otp-28.5",
+      "elixir": "1.20.5",
+      "otp": "28.5",
+      "otp_release": "28"
+    }
+  ],
+  "projects": [
+    {
+      "id": "jason",
+      "name": "Jason",
+      "role": "required",
+      "repository": "https://github.com/michalmuskala/jason.git",
+      "tag": "v1.4.5",
+      "commit": "4ede42858eb19f80ec9e863aab52df466eab8608",
+      "rationale": "Latest stable Jason release pinned as the parser/guards/pattern-matching required target."
+    },
+    {
+      "id": "decimal",
+      "name": "Decimal",
+      "role": "required",
+      "repository": "https://github.com/ericmj/decimal.git",
+      "tag": "v3.2.1",
+      "commit": "86e05e26827e3c7b6f5d4a1c795df08c7f527cbd",
+      "rationale": "Latest stable Decimal release pinned as the numeric-decisions required target."
+    },
+    {
+      "id": "plug",
+      "name": "Plug",
+      "role": "required",
+      "repository": "https://github.com/elixir-plug/plug.git",
+      "tag": "v1.21.0",
+      "commit": "41d2f0f9b4e73d63f1186f5eebac1cd81d8e91a9",
+      "rationale": "Latest stable Plug release pinned as the library-control-flow required target."
+    },
+    {
+      "id": "nimble_parsec",
+      "name": "NimbleParsec",
+      "role": "required",
+      "repository": "https://github.com/dashbitco/nimble_parsec.git",
+      "tag": "v1.4.2",
+      "commit": "e20b0b366463695bff1040120700efdd8d31ae05",
+      "rationale": "Latest stable NimbleParsec release pinned as the macro-heavy required stress target."
+    },
+    {
+      "id": "broadway",
+      "name": "Broadway",
+      "role": "extended",
+      "repository": "https://github.com/dashbitco/broadway.git",
+      "tag": "v1.3.1",
+      "commit": "0d09c6eceffe849a78383e6ad5ebdad205ba14cc",
+      "rationale": "Latest stable Broadway release pinned as the extended concurrency target (full profile only)."
+    },
+    {
+      "id": "ecto",
+      "name": "Ecto",
+      "role": "extended",
+      "repository": "https://github.com/elixir-ecto/ecto.git",
+      "tag": "v3.15.0",
+      "commit": "3476e19df6bef78c47f9919a3d26ccae65513767",
+      "rationale": "Latest stable Ecto release pinned as the extended macros/DSL target (full profile only)."
+    },
+    {
+      "id": "phoenix",
+      "name": "Phoenix",
+      "role": "extended",
+      "repository": "https://github.com/phoenixframework/phoenix.git",
+      "tag": "v1.8.19",
+      "commit": "5cf7b8ec0c136204e287a5df77ca2878f9a8556b",
+      "rationale": "Latest stable Phoenix release pinned as the extended framework-stress target (full profile only)."
+    }
+  ]
+}
