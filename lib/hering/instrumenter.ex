@@ -86,7 +86,14 @@ defmodule Hering.Instrumenter do
   def instrument(source, file, token)
       when is_binary(source) and is_binary(file) and is_binary(token) do
     with {:ok, ast} <- parse(source) do
-      state = %{file: file, token: token, sites: [], seen: %{}, unsupported: []}
+      state = %{
+        file: file,
+        token: token,
+        sites: [],
+        seen: %{},
+        unsupported: [],
+        macro_names: collect_macro_names(ast)
+      }
 
       try do
         {instrumented_ast, state} = walk(ast, state)
@@ -232,16 +239,36 @@ defmodule Hering.Instrumenter do
   # quoted code, module attributes (compile-time) and guards/patterns.
   defp walk({:quote, _meta, _args} = node, state), do: {node, state}
   defp walk({:@, _meta, _args} = node, state), do: {node, state}
-  defp walk({:when, _meta, _args} = node, state), do: {node, state}
+
+  defp walk({:when, meta, _args} = node, state) do
+    state =
+      add_unsupported_at(
+        state,
+        "condition",
+        meta,
+        "guard expressions are not instrumented; reported unsupported"
+      )
+
+    {node, state}
+  end
 
   # Macro definitions run at compile time of their callers; not instrumented.
-  defp walk({form, _meta, _args} = node, state) when form in [:defmacro, :defmacrop] do
+  defp walk({form, meta, _args} = node, state) when form in [:defmacro, :defmacrop] do
+    state =
+      add_unsupported_at(
+        state,
+        "branch",
+        meta,
+        "macro definitions are not instrumented; reported unsupported"
+      )
+
     {node, state}
   end
 
   # `->` clauses: the left side holds patterns, guards or (in `cond`) a
   # condition expression; only the body is an instrumentable expression body.
   defp walk({:->, meta, [left, body]}, state) do
+    state = scan_guards(left, state)
     {body, state} = walk_body(body, state)
     {{:->, meta, [left, body]}, state}
   end
@@ -446,6 +473,7 @@ defmodule Hering.Instrumenter do
       Enum.map_reduce(clauses, state, fn
         {:->, clause_meta, [patterns, body]}, state ->
           {line, column} = location!(clause_meta, "case clause")
+          state = scan_guards(patterns, state)
           {clause_id, state} = add_site(state, "branch", line, column, "selected")
           {body, state} = walk_body(body, state)
 
@@ -501,10 +529,12 @@ defmodule Hering.Instrumenter do
     {args, state} =
       Enum.map_reduce(args, state, fn
         {:<-, clause_meta, [pattern, expr]}, state ->
+          state = scan_guards(pattern, state)
           {expr, state} = walk(expr, state)
           {{:<-, clause_meta, [pattern, expr]}, state}
 
         {:=, clause_meta, [pattern, expr]}, state ->
+          state = scan_guards(pattern, state)
           {expr, state} = walk(expr, state)
           {{:=, clause_meta, [pattern, expr]}, state}
 
@@ -536,6 +566,7 @@ defmodule Hering.Instrumenter do
        when form in [:def, :defp] and is_list(body) do
     if Keyword.keyword?(body) and Keyword.has_key?(body, :do) do
       {line, column} = location!(meta, Atom.to_string(form))
+      state = scan_guards(head, state)
       {function_id, state} = add_site(state, "function", line, column, nil)
 
       {body, state} =
@@ -560,6 +591,119 @@ defmodule Hering.Instrumenter do
   defp walk({:defmodule, meta, [alias_ast, body]}, state) when is_list(body) do
     {body, state} = walk(body, state)
     {{:defmodule, meta, [alias_ast, body]}, state}
+  end
+
+  # `try do ... rescue/catch/else/after ... end`: clause selection is not
+  # instrumented; body statements and nested supported decisions still are.
+  defp walk({:try, meta, [clauses]} = node, state) when is_list(clauses) do
+    if Keyword.keyword?(clauses) do
+      {line, column} = location!(meta, "try")
+
+      state =
+        add_unsupported(
+          state,
+          "branch",
+          line,
+          column,
+          "try/rescue/catch clause selection is not instrumented; reported unsupported"
+        )
+
+      {clauses, state} =
+        Enum.map_reduce(clauses, state, fn
+          {:do, body}, state ->
+            {body, state} = walk_body(body, state)
+            {{:do, body}, state}
+
+          {:after, body}, state ->
+            {body, state} = walk_body(body, state)
+            {{:after, body}, state}
+
+          {key, value}, state ->
+            {value, state} = walk(value, state)
+            {{key, value}, state}
+        end)
+
+      {{:try, meta, [clauses]}, state}
+    else
+      walk_generic(node, state)
+    end
+  end
+
+  # `receive do ... after ... end`: clause selection is not instrumented.
+  defp walk({:receive, meta, [clauses]} = node, state) when is_list(clauses) do
+    if Keyword.keyword?(clauses) do
+      {line, column} = location!(meta, "receive")
+
+      state =
+        add_unsupported(
+          state,
+          "branch",
+          line,
+          column,
+          "receive clause selection is not instrumented; reported unsupported"
+        )
+
+      {clauses, state} =
+        Enum.map_reduce(clauses, state, fn {key, value}, state ->
+          {value, state} = walk(value, state)
+          {{key, value}, state}
+        end)
+
+      {{:receive, meta, [clauses]}, state}
+    else
+      walk_generic(node, state)
+    end
+  end
+
+  # Comprehensions: filters and generated-body decisions are not instrumented.
+  defp walk({:for, meta, args} = node, state) when is_list(args) do
+    {line, column} = location!(meta, "for")
+
+    state =
+      add_unsupported(
+        state,
+        "branch",
+        line,
+        column,
+        "for comprehensions are not instrumented; reported unsupported"
+      )
+
+    walk_generic(node, state)
+  end
+
+  # Calls to macros defined in the instrumented source are opaque before
+  # expansion: report the call site unsupported and leave arguments untouched.
+  defp walk({name, meta, args} = node, state) when is_atom(name) and is_list(args) do
+    if macro_call?(state, name, length(args)) do
+      state =
+        add_unsupported_at(
+          state,
+          "branch",
+          meta,
+          "macro expansion is not instrumented; call reported unsupported"
+        )
+
+      {node, state}
+    else
+      walk_generic(node, state)
+    end
+  end
+
+  defp walk({{:., _dot_meta, [_target, name]}, meta, args} = node, state)
+       when is_atom(name) and is_list(args) do
+    if macro_call?(state, name, length(args)) do
+      state =
+        add_unsupported_at(
+          state,
+          "branch",
+          meta,
+          "macro expansion is not instrumented; call reported unsupported"
+        )
+
+      {node, state}
+    else
+      walk_generic(node, state)
+    end
   end
 
   defp walk(node, state), do: walk_generic(node, state)
@@ -741,6 +885,92 @@ defmodule Hering.Instrumenter do
     |> Enum.reverse()
     |> Enum.reduce(expr, fn id, acc -> block(hit_call(token, id), acc) end)
   end
+
+  defp add_unsupported_at(state, kind, meta, reason) do
+    {line, column} = location!(meta, kind)
+    add_unsupported(state, kind, line, column, reason)
+  end
+
+  defp macro_call?(state, name, arity) do
+    MapSet.member?(state.macro_names, {name, arity})
+  end
+
+  defp collect_macro_names(ast) do
+    {_ast, names} =
+      Macro.prewalk(ast, MapSet.new(), fn
+        {form, _meta, [head | _rest]} = node, acc when form in [:defmacro, :defmacrop] ->
+          {node, add_macro_name(acc, head)}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    names
+  end
+
+  defp add_macro_name(acc, {:when, _meta, [head, _guard]}), do: add_macro_name(acc, head)
+
+  defp add_macro_name(acc, {name, _meta, args}) when is_atom(name) do
+    arity = if is_list(args), do: length(args), else: 0
+    MapSet.put(acc, {name, arity})
+  end
+
+  defp add_macro_name(acc, _other), do: acc
+
+  # Pattern/head regions that are skipped by the main walk are scanned for
+  # guard expressions and compound default arguments, both unsupported.
+  defp scan_guards({:when, meta, args}, state) do
+    state =
+      add_unsupported_at(
+        state,
+        "condition",
+        meta,
+        "guard expressions are not instrumented; reported unsupported"
+      )
+
+    Enum.reduce(args, state, &scan_guards/2)
+  end
+
+  defp scan_guards({:\\, _meta, [_param, default]}, state) do
+    state =
+      if pure_literal?(default) do
+        state
+      else
+        {line, column} = statement_location!(default)
+
+        add_unsupported(
+          state,
+          "statement",
+          line,
+          column,
+          "default argument expressions are not instrumented; reported unsupported"
+        )
+      end
+
+    scan_guards(default, state)
+  end
+
+  defp scan_guards({_form, _meta, args}, state) when is_list(args) do
+    Enum.reduce(args, state, &scan_guards/2)
+  end
+
+  defp scan_guards({left, right}, state) do
+    state = scan_guards(left, state)
+    scan_guards(right, state)
+  end
+
+  defp scan_guards(list, state) when is_list(list), do: Enum.reduce(list, state, &scan_guards/2)
+  defp scan_guards(_other, state), do: state
+
+  defp pure_literal?({:__hering_literal__, _meta, [payload]}), do: pure_literal?(payload)
+  defp pure_literal?(value) when is_atom(value) or is_number(value) or is_binary(value), do: true
+
+  defp pure_literal?(list) when is_list(list) do
+    Enum.all?(list, &pure_literal?/1)
+  end
+
+  defp pure_literal?({left, right}), do: pure_literal?(left) and pure_literal?(right)
+  defp pure_literal?(_other), do: false
 
   defp walk_literal_payload(payload, state) when is_tuple(payload) do
     {items, state} = payload |> Tuple.to_list() |> walk_list(state)

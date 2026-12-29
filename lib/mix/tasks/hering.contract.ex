@@ -15,7 +15,9 @@ defmodule Mix.Tasks.Hering.Contract do
     Mix.Task.run("compile")
 
     {opts, rest, invalid} =
-      OptionParser.parse(args, strict: [fixture: :string, scenario: :string, out: :string])
+      OptionParser.parse(args,
+        strict: [fixture: :string, scenario: :string, out: :string, strict: :boolean]
+      )
 
     fixture = opts[:fixture]
     scenario = opts[:scenario]
@@ -32,12 +34,12 @@ defmodule Mix.Tasks.Hering.Contract do
         Mix.raise("usage: mix hering.contract --fixture PATH --scenario NAME --out PATH")
 
       true ->
-        run_contract(fixture, scenario, out)
+        run_contract(fixture, scenario, out, Keyword.get(opts, :strict, false))
     end
   end
 
-  defp run_contract(fixture, scenario, out) do
-    case Hering.Session.run_fixture(fixture, scenario) do
+  defp run_contract(fixture, scenario, out, strict?) do
+    case Hering.Session.run_fixture(fixture, scenario, strict: strict?) do
       {:ok, report} ->
         case Hering.Report.write(report, out) do
           :ok ->
