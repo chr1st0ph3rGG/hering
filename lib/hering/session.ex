@@ -21,6 +21,7 @@ defmodule Hering.Session do
           run: Runtime.t(),
           sites: [map()],
           unsupported: [map()],
+          completeness: map(),
           file_entry: map(),
           abs_path: String.t()
         }
@@ -87,6 +88,7 @@ defmodule Hering.Session do
              run: run,
              sites: instrumented.sites,
              unsupported: instrumented.unsupported,
+             completeness: instrumented.completeness,
              file_entry: file_entry,
              abs_path: compile_file
            }}
@@ -126,7 +128,13 @@ defmodule Hering.Session do
         end)
 
       report =
-        Report.build([session.file_entry], sites, session.unsupported, [])
+        Report.build(
+          [session.file_entry],
+          sites,
+          session.unsupported,
+          [],
+          session.completeness
+        )
         |> Map.put("result", result)
 
       {:ok, report}

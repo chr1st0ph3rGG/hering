@@ -618,4 +618,79 @@ defmodule Hering.DecisionTest do
       assert message == baseline
     end
   end
+
+  describe "piped and qualified decisions" do
+    test "piped_if_has_branch_inventory records both branch outcomes and executes correctly" do
+      source = """
+      defmodule HeringDecision.PipedIf do
+        def run(flag) do
+          flag |> if(do: :yes, else: :no)
+        end
+      end
+      """
+
+      assert {:ok, inventory} = Instrumenter.inventory(source, "test/fixtures/piped_if.ex")
+
+      assert outcomes(inventory, "branch") == %{
+               {3, 13, "then"} => 0,
+               {3, 13, "else"} => 0
+             }
+
+      assert outcomes(inventory, "condition") == %{
+               {3, 5, "true"} => 0,
+               {3, 5, "false"} => 0
+             }
+
+      assert inventory["unsupported"] == []
+
+      {result, report} =
+        run_capture(source, "test/fixtures/piped_if.ex", fn mod -> mod.run(true) end)
+
+      assert result === :yes
+      assert outcomes(report, "branch")[{3, 13, "then"}] == 1
+      assert outcomes(report, "branch")[{3, 13, "else"}] == 0
+      assert outcomes(report, "condition")[{3, 5, "true"}] == 1
+
+      {result, report} =
+        run_capture(source, "test/fixtures/piped_if.ex", fn mod -> mod.run(false) end)
+
+      assert result === :no
+      assert outcomes(report, "branch")[{3, 13, "then"}] == 0
+      assert outcomes(report, "branch")[{3, 13, "else"}] == 1
+      assert outcomes(report, "condition")[{3, 5, "false"}] == 1
+    end
+
+    test "qualified Kernel.if and piped Kernel.if have branch inventory and baseline parity" do
+      source = """
+      defmodule HeringDecision.QualifiedIf do
+        def direct(flag), do: Kernel.if(flag, do: :direct_yes, else: :direct_no)
+        def piped(flag), do: flag |> Kernel.if(do: :piped_yes, else: :piped_no)
+      end
+      """
+
+      assert {:ok, inventory} = Instrumenter.inventory(source, "test/fixtures/qualified_if.ex")
+      assert inventory["unsupported"] == []
+
+      assert outcomes(inventory, "branch") == %{
+               {2, 32, "then"} => 0,
+               {2, 32, "else"} => 0,
+               {3, 39, "then"} => 0,
+               {3, 39, "else"} => 0
+             }
+
+      {result, report} =
+        run_capture(source, "test/fixtures/qualified_if.ex", fn mod -> mod.direct(true) end)
+
+      assert result === :direct_yes
+      assert outcomes(report, "branch")[{2, 32, "then"}] == 1
+      assert outcomes(report, "branch")[{2, 32, "else"}] == 0
+
+      {result, report} =
+        run_capture(source, "test/fixtures/qualified_if.ex", fn mod -> mod.piped(false) end)
+
+      assert result === :piped_no
+      assert outcomes(report, "branch")[{3, 39, "then"}] == 0
+      assert outcomes(report, "branch")[{3, 39, "else"}] == 1
+    end
+  end
 end

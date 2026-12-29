@@ -48,6 +48,7 @@ defmodule Hering.Instrumenter do
   (`defmacro`/`defmacrop`), whose bodies run at compile time.
   """
 
+  alias Hering.Instrumentation.Context
   alias Hering.Site
 
   @definition_forms [:def, :defp, :defmacro, :defmacrop, :defmodule]
@@ -57,7 +58,8 @@ defmodule Hering.Instrumenter do
           module: module(),
           modules: [module()],
           sites: [map()],
-          unsupported: [map()]
+          unsupported: [map()],
+          completeness: map()
         }
 
   @doc """
@@ -68,12 +70,13 @@ defmodule Hering.Instrumenter do
   inventory is a map with `sites` and `unsupported` lists.
   """
   @spec inventory(binary(), String.t()) :: {:ok, map()} | {:error, term()}
-  def inventory(source, file) when is_binary(source) and is_binary(file) do
-    with {:ok, instrumented} <- instrument(source, file, "inventory") do
+  def inventory(source, file, opts \\ []) when is_binary(source) and is_binary(file) do
+    with {:ok, instrumented} <- instrument(source, file, "inventory", opts) do
       {:ok,
        %{
          "sites" => sort_sites(instrumented.sites),
-         "unsupported" => instrumented.unsupported
+         "unsupported" => instrumented.unsupported,
+         "completeness" => instrumented.completeness
        }}
     end
   end
@@ -85,8 +88,9 @@ defmodule Hering.Instrumenter do
   the single defined module, the sorted site inventory and the unsupported
   metric entries.
   """
-  @spec instrument(binary(), String.t(), String.t()) :: {:ok, instrumented()} | {:error, term()}
-  def instrument(source, file, token)
+  @spec instrument(binary(), String.t(), String.t(), keyword()) ::
+          {:ok, instrumented()} | {:error, term()}
+  def instrument(source, file, token, opts \\ [])
       when is_binary(source) and is_binary(file) and is_binary(token) do
     with {:ok, ast} <- parse(source) do
       state = %{
@@ -95,13 +99,15 @@ defmodule Hering.Instrumenter do
         sites: [],
         seen: %{},
         unsupported: [],
-        macro_names: collect_macro_names(ast)
+        context: Context.initial(ast, Keyword.get(opts, :module_index, %{})),
+        unknown_metrics: MapSet.new()
       }
 
       try do
         {instrumented_ast, state} = walk(ast, state)
         sites = state.sites |> Enum.reverse() |> add_line_sites() |> sort_sites()
         unsupported = state.unsupported |> Enum.reverse() |> sort_unsupported()
+        completeness = build_completeness(state, unsupported)
 
         case module_names(instrumented_ast) do
           [] ->
@@ -114,7 +120,8 @@ defmodule Hering.Instrumenter do
                module: module,
                modules: modules,
                sites: sites,
-               unsupported: unsupported
+               unsupported: unsupported,
+               completeness: completeness
              }}
         end
       rescue
@@ -242,6 +249,24 @@ defmodule Hering.Instrumenter do
   defp walk({:quote, _meta, _args} = node, state), do: {node, state}
   defp walk({:@, _meta, _args} = node, state), do: {node, state}
 
+  defp walk({directive, _meta, _args} = node, state)
+       when directive in [:alias, :import, :require] do
+    context = Context.apply_directive(state.context, node)
+    {node, %{state | context: context}}
+  end
+
+  defp walk({:use, meta, args} = node, state) when is_list(args) do
+    state =
+      add_unsupported_at(
+        state,
+        "branch",
+        meta,
+        "macro expansion is not instrumented; call reported unsupported"
+      )
+
+    {node, mark_unknown(state, ["condition"])}
+  end
+
   defp walk({:when, meta, _args} = node, state) do
     state =
       add_unsupported_at(
@@ -276,86 +301,82 @@ defmodule Hering.Instrumenter do
   end
 
   # `if cond, do: ..., else: ...`
-  defp walk({:if, meta, [condition, clauses]}, state) when is_list(clauses) do
-    if Keyword.keyword?(clauses) do
-      {line, column} = location!(meta, "if")
-      {cond_ids, state} = add_condition_sites(state, condition)
-      {condition, state} = walk(condition, state)
+  defp walk({:if, meta, [condition, clauses]} = node, state) when is_list(clauses) do
+    cond do
+      not Context.runtime?(state.context) ->
+        walk_compile_time_decision(node, state, "if")
 
-      {then_ast, state} = walk_branch(clauses, :do, state)
-      {else_ast, state} = walk_branch(clauses, :else, state)
+      true ->
+        case Context.classify_unqualified(state.context, :if, 2) do
+          :kernel_macro ->
+            if Keyword.keyword?(clauses) do
+              walk_kernel_if(meta, condition, clauses, state)
+            else
+              walk_generic(node, state)
+            end
 
-      {then_id, state} = add_site(state, "branch", line, column, "then")
-      {else_id, state} = add_site(state, "branch", line, column, "else")
-
-      variable = Macro.unique_var(:hering_cond, __MODULE__)
-
-      else_hits = branch_hits(else_id, cond_ids, false, state.token)
-      then_hits = branch_hits(then_id, cond_ids, true, state.token)
-
-      rewritten =
-        {:case, [generated: true, line: line, column: column],
-         [
-           condition,
-           [
-             do: [
-               {:->, [generated: true],
-                [
-                  [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-                  with_hits(else_hits, else_ast, state.token)
-                ]},
-               {:->, [generated: true],
-                [[{:_, [], nil}], with_hits(then_hits, then_ast, state.token)]}
-             ]
-           ]
-         ]}
-
-      {rewritten, state}
-    else
-      walk_generic({:if, meta, [condition, clauses]}, state)
+          classification ->
+            walk_unqualified_call(node, :if, meta, [condition, clauses], classification, state)
+        end
     end
   end
 
   # `unless cond do ... else ... end`: "then" labels the do-branch, which
   # executes for falsy conditions; "else" labels the else-branch.
-  defp walk({:unless, meta, [condition, clauses]}, state) when is_list(clauses) do
-    if Keyword.keyword?(clauses) do
-      {line, column} = location!(meta, "unless")
-      {cond_ids, state} = add_condition_sites(state, condition)
-      {condition, state} = walk(condition, state)
+  defp walk({:unless, meta, [condition, clauses]} = node, state) when is_list(clauses) do
+    cond do
+      not Context.runtime?(state.context) ->
+        walk_compile_time_decision(node, state, "unless")
 
-      {do_ast, state} = walk_branch(clauses, :do, state)
-      {else_ast, state} = walk_branch(clauses, :else, state)
+      true ->
+        case Context.classify_unqualified(state.context, :unless, 2) do
+          :kernel_macro ->
+            if Keyword.keyword?(clauses) do
+              walk_kernel_unless(meta, condition, clauses, state)
+            else
+              walk_generic(node, state)
+            end
 
-      {then_id, state} = add_site(state, "branch", line, column, "then")
-      {else_id, state} = add_site(state, "branch", line, column, "else")
-
-      variable = Macro.unique_var(:hering_cond, __MODULE__)
-
-      do_hits = branch_hits(then_id, cond_ids, false, state.token)
-      else_hits = branch_hits(else_id, cond_ids, true, state.token)
-
-      rewritten =
-        {:case, [generated: true, line: line, column: column],
-         [
-           condition,
-           [
-             do: [
-               {:->, [generated: true],
-                [
-                  [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-                  with_hits(do_hits, do_ast, state.token)
-                ]},
-               {:->, [generated: true],
-                [[{:_, [], nil}], with_hits(else_hits, else_ast, state.token)]}
-             ]
-           ]
-         ]}
-
-      {rewritten, state}
-    else
-      walk_generic({:unless, meta, [condition, clauses]}, state)
+          classification ->
+            walk_unqualified_call(
+              node,
+              :unless,
+              meta,
+              [condition, clauses],
+              classification,
+              state
+            )
+        end
     end
+  end
+
+  defp walk({op, _meta, [_left, _right]} = node, %{context: %{mode: :module}} = state)
+       when op in [:and, :or, :&&, :||] do
+    walk_compile_time_decision(node, state, Atom.to_string(op))
+  end
+
+  defp walk({:case, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "case")
+  end
+
+  defp walk({:cond, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "cond")
+  end
+
+  defp walk({:with, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "with")
+  end
+
+  defp walk({:try, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "try")
+  end
+
+  defp walk({:receive, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "receive")
+  end
+
+  defp walk({:for, _meta, _args} = node, %{context: %{mode: :module}} = state) do
+    walk_compile_time_decision(node, state, "for")
   end
 
   # strict Boolean `and` / `or`
@@ -466,6 +487,17 @@ defmodule Hering.Instrumenter do
     {case_rewrite(left, line, column, clauses), state}
   end
 
+  # `value |> if(...)`, `value |> Kernel.if(...)`, and pipes into macros are
+  # resolved before expansion. Known non-Kernel pipes remain ordinary
+  # function calls; unknown macro targets leave the whole pipe untouched.
+  defp walk({:|>, meta, [left, right]} = node, state) do
+    if Context.runtime?(state.context) do
+      walk_pipe(node, meta, left, right, state)
+    else
+      walk_compile_time_decision(node, state, "pipe")
+    end
+  end
+
   # `case subject do pattern -> body ... end`: one branch site per clause,
   # hit when the clause is selected (its body entered).
   defp walk({:case, meta, [subject, [do: clauses]]}, state) when is_list(clauses) do
@@ -567,6 +599,8 @@ defmodule Hering.Instrumenter do
   defp walk({form, meta, [head, body]}, state)
        when form in [:def, :defp] and is_list(body) do
     if Keyword.keyword?(body) and Keyword.has_key?(body, :do) do
+      saved_scope = Context.scope_snapshot(state.context)
+      state = %{state | context: Context.set_mode(state.context, :runtime)}
       {line, column} = location!(meta, Atom.to_string(form))
       state = scan_guards(head, state)
       {function_id, state} = add_site(state, "function", line, column, nil)
@@ -582,6 +616,7 @@ defmodule Hering.Instrumenter do
             {{key, value}, state}
         end)
 
+      state = %{state | context: Context.restore_scope(state.context, saved_scope)}
       {{form, meta, [head, body]}, state}
     else
       walk_generic({form, meta, [head, body]}, state)
@@ -591,7 +626,21 @@ defmodule Hering.Instrumenter do
   # Module definitions: the alias is not executable and the module body is
   # compile-time definitions, not a sequential runtime body.
   defp walk({:defmodule, meta, [alias_ast, body]}, state) when is_list(body) do
+    parent_scope = Context.scope_snapshot(state.context)
+
+    module_name =
+      Context.definition_module(state.context, alias_ast) ||
+        if is_atom(alias_ast), do: alias_ast, else: nil
+
+    state =
+      if is_atom(module_name) and not is_nil(module_name) do
+        %{state | context: Context.enter_module(state.context, module_name)}
+      else
+        state
+      end
+
     {body, state} = walk(body, state)
+    state = %{state | context: Context.restore_scope(state.context, parent_scope)}
     {{:defmodule, meta, [alias_ast, body]}, state}
   end
 
@@ -686,42 +735,282 @@ defmodule Hering.Instrumenter do
     walk_generic(node, state)
   end
 
-  # Calls to macros defined in the instrumented source are opaque before
-  # expansion: report the call site unsupported and leave arguments untouched.
+  # Calls are resolved in lexical/compiler context: local/imported/loaded or
+  # source-defined macros leave arguments untouched and are reported; unknown
+  # external macro arguments are never traversed or rewritten.
   defp walk({name, meta, args} = node, state) when is_atom(name) and is_list(args) do
-    if macro_call?(state, name, length(args)) do
-      state =
-        add_unsupported_at(
-          state,
-          "branch",
-          meta,
-          "macro expansion is not instrumented; call reported unsupported"
-        )
-
-      {node, state}
-    else
-      walk_generic(node, state)
-    end
+    classification = Context.classify_unqualified(state.context, name, length(args))
+    walk_unqualified_call(node, name, meta, args, classification, state)
   end
 
-  defp walk({{:., _dot_meta, [_target, name]}, meta, args} = node, state)
+  defp walk({{:., _dot_meta, [target, name]}, meta, args} = node, state)
        when is_atom(name) and is_list(args) do
-    if macro_call?(state, name, length(args)) do
-      state =
-        add_unsupported_at(
-          state,
-          "branch",
-          meta,
-          "macro expansion is not instrumented; call reported unsupported"
-        )
-
-      {node, state}
-    else
-      walk_generic(node, state)
-    end
+    classification = Context.classify_remote(state.context, target, name, length(args))
+    walk_remote_call(node, target, name, meta, args, classification, state)
   end
 
   defp walk(node, state), do: walk_generic(node, state)
+
+  defp walk_kernel_if(meta, condition, clauses, state) do
+    {line, column} = location!(meta, "if")
+    {cond_ids, state} = add_condition_sites(state, condition)
+    {condition, state} = walk(condition, state)
+
+    {then_ast, state} = walk_branch(clauses, :do, state)
+    {else_ast, state} = walk_branch(clauses, :else, state)
+
+    {then_id, state} = add_site(state, "branch", line, column, "then")
+    {else_id, state} = add_site(state, "branch", line, column, "else")
+
+    variable = Macro.unique_var(:hering_cond, __MODULE__)
+
+    else_hits = branch_hits(else_id, cond_ids, false, state.token)
+    then_hits = branch_hits(then_id, cond_ids, true, state.token)
+
+    rewritten =
+      {:case, [generated: true, line: line, column: column],
+       [
+         condition,
+         [
+           do: [
+             {:->, [generated: true],
+              [
+                [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+                with_hits(else_hits, else_ast, state.token)
+              ]},
+             {:->, [generated: true],
+              [[{:_, [], nil}], with_hits(then_hits, then_ast, state.token)]}
+           ]
+         ]
+       ]}
+
+    {rewritten, state}
+  end
+
+  defp walk_kernel_unless(meta, condition, clauses, state) do
+    {line, column} = location!(meta, "unless")
+    {cond_ids, state} = add_condition_sites(state, condition)
+    {condition, state} = walk(condition, state)
+
+    {do_ast, state} = walk_branch(clauses, :do, state)
+    {else_ast, state} = walk_branch(clauses, :else, state)
+
+    {then_id, state} = add_site(state, "branch", line, column, "then")
+    {else_id, state} = add_site(state, "branch", line, column, "else")
+
+    variable = Macro.unique_var(:hering_cond, __MODULE__)
+
+    do_hits = branch_hits(then_id, cond_ids, false, state.token)
+    else_hits = branch_hits(else_id, cond_ids, true, state.token)
+
+    rewritten =
+      {:case, [generated: true, line: line, column: column],
+       [
+         condition,
+         [
+           do: [
+             {:->, [generated: true],
+              [
+                [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+                with_hits(do_hits, do_ast, state.token)
+              ]},
+             {:->, [generated: true],
+              [[{:_, [], nil}], with_hits(else_hits, else_ast, state.token)]}
+           ]
+         ]
+       ]}
+
+    {rewritten, state}
+  end
+
+  defp walk_compile_time_decision(node, state, construct) do
+    meta = elem(node, 1)
+
+    state =
+      state
+      |> add_unsupported_at(
+        "branch",
+        meta,
+        "compile-time/module-level #{construct} is not runtime-instrumented; reported unsupported"
+      )
+      |> add_unsupported_at(
+        "condition",
+        meta,
+        "compile-time/module-level #{construct} is not runtime-instrumented; reported unsupported"
+      )
+
+    walk_generic(node, state)
+  end
+
+  defp walk_pipe(node, meta, left, right, state) do
+    case pipe_target(state.context, right) do
+      {:kernel_if, :if, right_meta, clauses} ->
+        walk_kernel_if(right_meta, left, clauses, state)
+
+      {:kernel_if, :unless, right_meta, clauses} ->
+        walk_kernel_unless(right_meta, left, clauses, state)
+
+      {:macro, right_meta} ->
+        {node,
+         state
+         |> add_unsupported_at(
+           "branch",
+           right_meta,
+           "macro expansion is not instrumented; call reported unsupported"
+         )
+         |> mark_unknown(["condition"])}
+
+      {:unknown_macro, right_meta} ->
+        mark_unknown_macro_call(node, right_meta, state)
+
+      {:function, right_ast} ->
+        {left, state} = walk(left, state)
+        {right_ast, state} = walk_pipe_function_target(right_ast, state)
+        {{:|>, meta, [left, right_ast]}, state}
+    end
+  end
+
+  defp pipe_target(ctx, {name, meta, args}) when is_atom(name) and is_list(args) do
+    arity = length(args) + 1
+    classification = Context.classify_unqualified(ctx, name, arity)
+
+    cond do
+      classification == :kernel_macro and name in [:if, :unless] and length(args) == 1 and
+          Keyword.keyword?(hd(args)) ->
+        {:kernel_if, name, meta, hd(args)}
+
+      classification in [:local_macro, :imported_macro] ->
+        {:macro, meta}
+
+      classification == :unknown_macro ->
+        {:unknown_macro, meta}
+
+      true ->
+        {:function, {name, meta, args}}
+    end
+  end
+
+  defp pipe_target(
+         ctx,
+         {{:., _dot_meta, [target, name]}, meta, args} = right
+       )
+       when is_atom(name) and is_list(args) do
+    arity = length(args) + 1
+    classification = Context.classify_remote(ctx, target, name, arity)
+
+    cond do
+      classification == :kernel_macro and name in [:if, :unless] and length(args) == 1 and
+          Keyword.keyword?(hd(args)) ->
+        {:kernel_if, name, meta, hd(args)}
+
+      classification in [:remote_macro] ->
+        {:macro, meta}
+
+      classification == :unknown_macro ->
+        {:unknown_macro, meta}
+
+      true ->
+        {:function, right}
+    end
+  end
+
+  defp pipe_target(_ctx, right), do: {:function, right}
+
+  defp walk_pipe_function_target({name, meta, args}, state)
+       when is_atom(name) and is_list(args) do
+    {args, state} = walk_list(args, state)
+    {{name, meta, args}, state}
+  end
+
+  defp walk_pipe_function_target({{:., dot_meta, [target, name]}, meta, args}, state)
+       when is_atom(name) and is_list(args) do
+    {args, state} = walk_list(args, state)
+    {{{:., dot_meta, [target, name]}, meta, args}, state}
+  end
+
+  defp walk_pipe_function_target(right, state), do: walk(right, state)
+
+  defp walk_unqualified_call(
+         node,
+         _name,
+         meta,
+         _args,
+         classification,
+         state
+       ) do
+    cond do
+      classification in [:local_macro, :imported_macro] ->
+        state =
+          state
+          |> add_unsupported_at(
+            "branch",
+            meta,
+            "macro expansion is not instrumented; call reported unsupported"
+          )
+          |> mark_unknown(["condition"])
+
+        {node, state}
+
+      classification == :unknown_macro ->
+        mark_unknown_macro_call(node, meta, state)
+
+      classification == :kernel_macro ->
+        walk_generic(node, state)
+
+      true ->
+        walk_generic(node, state)
+    end
+  end
+
+  defp walk_remote_call(
+         node,
+         _target,
+         name,
+         meta,
+         args,
+         classification,
+         state
+       ) do
+    cond do
+      classification == :kernel_macro and name in [:if, :unless] and length(args) == 2 and
+          Keyword.keyword?(Enum.at(args, 1)) ->
+        if name == :if do
+          walk_kernel_if(meta, Enum.at(args, 0), Enum.at(args, 1), state)
+        else
+          walk_kernel_unless(meta, Enum.at(args, 0), Enum.at(args, 1), state)
+        end
+
+      classification == :remote_macro ->
+        state =
+          state
+          |> add_unsupported_at(
+            "branch",
+            meta,
+            "macro expansion is not instrumented; call reported unsupported"
+          )
+          |> mark_unknown(["condition"])
+
+        {node, state}
+
+      classification == :unknown_macro ->
+        mark_unknown_macro_call(node, meta, state)
+
+      true ->
+        walk_generic(node, state)
+    end
+  end
+
+  defp mark_unknown_macro_call(node, meta, state) do
+    reason = "unknown external macro call is not instrumented; arguments reported unsupported"
+
+    state =
+      state
+      |> add_unsupported_at("branch", meta, reason)
+      |> add_unsupported_at("condition", meta, reason)
+      |> mark_unknown(["branch", "condition"])
+
+    {node, state}
+  end
 
   defp walk_generic({form, meta, args}, state) when is_list(args) do
     {form, state} = walk(form, state)
@@ -783,6 +1072,10 @@ defmodule Hering.Instrumenter do
   defp statement_candidate?({:@, _meta, _args}), do: false
 
   defp statement_candidate?({form, _meta, _args}) when form in @definition_forms, do: false
+
+  defp statement_candidate?({form, _meta, _args})
+       when form in [:alias, :import, :require, :use],
+       do: false
 
   defp statement_candidate?(_other), do: true
 
@@ -905,32 +1198,6 @@ defmodule Hering.Instrumenter do
     add_unsupported(state, kind, line, column, reason)
   end
 
-  defp macro_call?(state, name, arity) do
-    MapSet.member?(state.macro_names, {name, arity})
-  end
-
-  defp collect_macro_names(ast) do
-    {_ast, names} =
-      Macro.prewalk(ast, MapSet.new(), fn
-        {form, _meta, [head | _rest]} = node, acc when form in [:defmacro, :defmacrop] ->
-          {node, add_macro_name(acc, head)}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    names
-  end
-
-  defp add_macro_name(acc, {:when, _meta, [head, _guard]}), do: add_macro_name(acc, head)
-
-  defp add_macro_name(acc, {name, _meta, args}) when is_atom(name) do
-    arity = if is_list(args), do: length(args), else: 0
-    MapSet.put(acc, {name, arity})
-  end
-
-  defp add_macro_name(acc, _other), do: acc
-
   # Pattern/head regions that are skipped by the main walk are scanned for
   # guard expressions and compound default arguments, both unsupported.
   defp scan_guards({:when, meta, args}, state) do
@@ -1006,14 +1273,12 @@ defmodule Hering.Instrumenter do
   defp block(first, second), do: {:__block__, [], [first, second]}
 
   defp hit_call(token, site_id) do
-    {{:., [generated: true], [{:__aliases__, [generated: true], [:Hering, :Runtime]}, :record]},
-     [generated: true], [token, site_id]}
+    {{:., [generated: true], [Hering.Runtime, :record]}, [generated: true], [token, site_id]}
   end
 
   defp bad_boolean_error(operator, value) do
     exception =
-      {{:., [generated: true],
-        [{:__aliases__, [generated: true], [:BadBooleanError]}, :exception]}, [generated: true],
+      {{:., [generated: true], [BadBooleanError, :exception]}, [generated: true],
        [[{:term, value}, {:operator, operator}]]}
 
     {{:., [generated: true], [:erlang, :error]}, [generated: true], [exception]}
@@ -1042,6 +1307,36 @@ defmodule Hering.Instrumenter do
     }
 
     %{state | unsupported: [entry | state.unsupported]}
+  end
+
+  defp mark_unknown(state, metrics) do
+    %{state | unknown_metrics: Enum.reduce(metrics, state.unknown_metrics, &MapSet.put(&2, &1))}
+  end
+
+  defp build_completeness(state, unsupported) do
+    metrics = ~w(line statement function branch condition)
+
+    Map.new(metrics, fn metric ->
+      unsupported_kinds =
+        case metric do
+          "line" -> ["line", "statement"]
+          other -> [other]
+        end
+
+      value =
+        cond do
+          MapSet.member?(state.unknown_metrics, metric) ->
+            "unknown"
+
+          Enum.any?(unsupported, fn entry -> entry["kind"] in unsupported_kinds end) ->
+            "incomplete"
+
+          true ->
+            "complete"
+        end
+
+      {metric, value}
+    end)
   end
 
   defp sort_unsupported(entries) do
