@@ -1,0 +1,711 @@
+"""Independent report validation and coverage comparison for Hering benchmarks.
+
+Benchmark schema version 1 (separate from the canonical Hering report schema).
+Python 3 standard library only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import statistics
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+SCHEMA_VERSION = 1
+METRICS = ("line", "statement", "function", "branch", "condition")
+KINDS = set(METRICS)
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+SITE_KEYS = ("id", "file", "line", "column", "kind", "outcome", "hits")
+LOCATION_KEYS = ("file", "line", "column", "kind", "reason")
+FILE_KEYS = ("path", "sha256")
+SUMMARY_KEYS = ("covered", "total", "percent")
+OUT_OF_SCOPE_INDICATORS = re.compile(
+    r"^\s*(use|require|import)\s+[A-Z(\[]|^\s*@(derive|before_compile|after_compile|on_definition)\b",
+    re.MULTILINE,
+)
+INCOMPLETE_REASONS = {
+    "missing_changed_source",
+    "unsupported_in_changed_file",
+    "excluded_in_changed_file",
+    "ambiguous_decision_span",
+    "unsupported_binary_diff",
+}
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _safe_rel_path(path: Any) -> bool:
+    if not isinstance(path, str) or not path:
+        return False
+    if path.startswith("/") or "\\" in path or re.match(r"^[A-Za-z]:", path):
+        return False
+    return all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def _resolve_under(root: Path, rel: str) -> Optional[Path]:
+    if not _safe_rel_path(rel):
+        return None
+    candidate = (root / rel).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    return candidate
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _empty_summary() -> Dict[str, Dict[str, Any]]:
+    return {metric: {"covered": 0, "total": 0, "percent": None} for metric in METRICS}
+
+
+def _group_entries(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    grouped: Dict[Tuple[str, str], int] = {}
+    for entry in entries:
+        if isinstance(entry, dict):
+            key = (str(entry.get("kind")), str(entry.get("reason")))
+            grouped[key] = grouped.get(key, 0) + 1
+    return [
+        {"kind": kind, "reason": reason, "count": count}
+        for (kind, reason), count in sorted(grouped.items())
+    ]
+
+
+def validate_hering_report(report: Dict[str, Any], source_root: Path) -> Dict[str, Any]:
+    """Independently validate a canonical Hering report against source files.
+
+    Returns a result dict with `valid`, `errors`, recomputed metrics, source
+    hash checks, explicit unsupported/excluded summaries and a completeness
+    classification (`complete`, `partial` or `unknown`). Completeness is
+    separate from supported-site coverage ratios: explicit unsupported or
+    excluded entries make the report partial, and unresolved external macro
+    expansion indicators (`use`/`import`/`require`/module hooks) make it
+    unknown even when the report itself lists no unsupported entries.
+    """
+    errors: List[str] = []
+    root = Path(source_root).resolve()
+    result: Dict[str, Any] = {
+        "valid": False,
+        "errors": errors,
+        "metrics": _empty_summary(),
+        "files": {},
+        "unsupported": [],
+        "excluded": [],
+        "completeness": "unknown",
+        "completeness_reasons": [],
+        "external_macro_risk": [],
+    }
+
+    if not isinstance(report, dict):
+        errors.append("report must be a JSON object")
+        return result
+
+    if not root.is_dir():
+        errors.append(f"source root is not a directory: {root}")
+
+    if report.get("schema_version") != 1 or isinstance(report.get("schema_version"), bool):
+        errors.append("schema_version must be integer 1")
+
+    for key in ("files", "sites", "unsupported", "excluded", "summary"):
+        if key not in report:
+            errors.append(f"missing top-level field: {key}")
+
+    files = report.get("files")
+    if not isinstance(files, list):
+        errors.append("files must be a list")
+        files = []
+
+    file_map: Dict[str, Dict[str, Any]] = {}
+    seen_paths = set()
+    file_hashes: Dict[str, str] = {}
+    for index, entry in enumerate(files):
+        if not isinstance(entry, dict):
+            errors.append(f"files[{index}] must be an object")
+            continue
+        missing = [k for k in FILE_KEYS if k not in entry]
+        if missing:
+            errors.append(f"files[{index}] missing keys: {missing}")
+            continue
+        path = entry["path"]
+        sha = entry["sha256"]
+        if not _safe_rel_path(path):
+            errors.append(f"invalid file path: {path!r}")
+            continue
+        if path in seen_paths:
+            errors.append(f"duplicate file path: {path}")
+            continue
+        seen_paths.add(path)
+        sha_ok = isinstance(sha, str) and HEX64.match(sha) is not None
+        if not sha_ok:
+            errors.append(f"invalid sha256 for {path}")
+        actual_path = _resolve_under(root, path)
+        matches_source = False
+        stale = True
+        if actual_path is None or not actual_path.is_file():
+            errors.append(f"missing source file: {path}")
+        else:
+            actual_sha = _sha256(actual_path)
+            matches_source = sha_ok and actual_sha == sha
+            stale = not matches_source
+            if sha_ok and actual_sha != sha:
+                errors.append(f"source hash mismatch for {path}: report={sha} actual={actual_sha}")
+        file_hashes[path] = sha if isinstance(sha, str) else ""
+        file_map[path] = {
+            "sha256": sha,
+            "matches_source": matches_source,
+            "stale": stale,
+        }
+
+    result["files"] = file_map
+
+    sites = report.get("sites")
+    if not isinstance(sites, list):
+        errors.append("sites must be a list")
+        sites = []
+
+    seen_ids: set = set()
+    computed = {metric: {"covered": 0, "total": 0} for metric in METRICS}
+    for index, site in enumerate(sites):
+        if not isinstance(site, dict):
+            errors.append(f"sites[{index}] must be an object")
+            continue
+        missing = [k for k in SITE_KEYS if k not in site]
+        if missing:
+            errors.append(f"sites[{index}] missing keys: {missing}")
+            continue
+        site_id = site["id"]
+        if not isinstance(site_id, str) or not site_id:
+            errors.append(f"sites[{index}] invalid id")
+            continue
+        if site_id in seen_ids:
+            errors.append(f"duplicate site id: {site_id}")
+            continue
+        seen_ids.add(site_id)
+
+        if site["file"] not in file_map:
+            errors.append(f"site {site_id} references unknown file: {site['file']!r}")
+        if not _is_int(site["line"]) or site["line"] <= 0:
+            errors.append(f"site {site_id} invalid line: {site['line']!r}")
+        if not _is_int(site["column"]) or site["column"] <= 0:
+            errors.append(f"site {site_id} invalid column: {site['column']!r}")
+        kind = site["kind"]
+        if kind not in KINDS:
+            errors.append(f"site {site_id} unknown kind: {kind!r}")
+        outcome = site["outcome"]
+        if outcome is not None and (not isinstance(outcome, str) or not outcome):
+            errors.append(f"site {site_id} invalid outcome: {outcome!r}")
+        hits = site["hits"]
+        if not _is_int(hits) or hits < 0:
+            errors.append(f"site {site_id} invalid hits: {hits!r}")
+            hits = None
+
+        if kind in KINDS and hits is not None:
+            computed[kind]["total"] += 1
+            if hits > 0:
+                computed[kind]["covered"] += 1
+
+    for kind in METRICS:
+        entry = computed[kind]
+        total = entry["total"]
+        covered = entry["covered"]
+        result["metrics"][kind] = {
+            "covered": covered,
+            "total": total,
+            "percent": None if total == 0 else covered * 100.0 / total,
+            "supported_site_ratio": None if total == 0 else covered / total,
+        }
+
+    for list_name in ("unsupported", "excluded"):
+        entries = report.get(list_name)
+        if not isinstance(entries, list):
+            errors.append(f"{list_name} must be a list")
+            entries = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                errors.append(f"{list_name}[{index}] must be an object")
+                continue
+            missing = [k for k in LOCATION_KEYS if k not in entry]
+            if missing:
+                errors.append(f"{list_name}[{index}] missing keys: {missing}")
+                continue
+            if entry["file"] not in file_map:
+                errors.append(
+                    f"{list_name}[{index}] references unknown file: {entry['file']!r}"
+                )
+            if not _is_int(entry["line"]) or entry["line"] <= 0:
+                errors.append(f"{list_name}[{index}] invalid line")
+            if not _is_int(entry["column"]) or entry["column"] <= 0:
+                errors.append(f"{list_name}[{index}] invalid column")
+            if entry["kind"] not in KINDS:
+                errors.append(f"{list_name}[{index}] unknown kind: {entry['kind']!r}")
+            if not isinstance(entry["reason"], str) or not entry["reason"]:
+                errors.append(f"{list_name}[{index}] invalid reason")
+        result[list_name] = _group_entries(entries)
+
+    summary = report.get("summary")
+    if not isinstance(summary, dict):
+        errors.append("summary must be an object")
+        summary = {}
+    else:
+        missing_metrics = [m for m in METRICS if m not in summary]
+        unknown_metrics = sorted(k for k in summary if k not in KINDS)
+        if missing_metrics:
+            errors.append(f"summary missing metrics: {missing_metrics}")
+        if unknown_metrics:
+            errors.append(f"summary unknown metrics: {unknown_metrics}")
+
+        for metric in METRICS:
+            entry = summary.get(metric)
+            if not isinstance(entry, dict):
+                if metric in summary:
+                    errors.append(f"summary[{metric}] must be an object")
+                continue
+            missing = [k for k in SUMMARY_KEYS if k not in entry]
+            if missing:
+                errors.append(f"summary[{metric}] missing keys: {missing}")
+                continue
+            covered = entry["covered"]
+            total = entry["total"]
+            percent = entry["percent"]
+            if not _is_int(covered) or covered < 0:
+                errors.append(f"summary[{metric}] invalid covered: {covered!r}")
+                continue
+            if not _is_int(total) or total < 0:
+                errors.append(f"summary[{metric}] invalid total: {total!r}")
+                continue
+            if covered > total:
+                errors.append(f"summary[{metric}] covered > total")
+            expected = result["metrics"][metric]
+            if covered != expected["covered"] or total != expected["total"]:
+                errors.append(
+                    f"summary[{metric}] count mismatch: summary={covered}/{total} "
+                    f"sites={expected['covered']}/{expected['total']}"
+                )
+            if total == 0:
+                if percent is not None:
+                    errors.append(f"summary[{metric}] percent must be null for 0/0")
+            elif not _is_number(percent):
+                errors.append(f"summary[{metric}] percent must be numeric")
+            elif expected["percent"] is not None and abs(percent - expected["percent"]) >= 1e-9:
+                errors.append(f"summary[{metric}] percent mismatch with sites")
+
+    external_risk = []
+    for path in sorted(file_map):
+        actual = _resolve_under(root, path)
+        if actual is None or not actual.is_file():
+            continue
+        try:
+            text = actual.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in OUT_OF_SCOPE_INDICATORS.finditer(text):
+            external_risk.append(
+                {
+                    "file": path,
+                    "indicator": match.group(0).strip(),
+                    "offset": match.start(),
+                }
+            )
+            break
+    result["external_macro_risk"] = external_risk
+
+    unsupported_count = sum(item["count"] for item in result["unsupported"])
+    excluded_count = sum(item["count"] for item in result["excluded"])
+    if external_risk:
+        result["completeness"] = "unknown"
+        reasons = [f"external macro risk: {item['indicator']} in {item['file']}" for item in external_risk[:20]]
+        if unsupported_count or excluded_count:
+            reasons.append(
+                f"explicit unsupported={unsupported_count} excluded={excluded_count}"
+            )
+        result["completeness_reasons"] = reasons
+    elif unsupported_count or excluded_count:
+        result["completeness"] = "partial"
+        result["completeness_reasons"] = [
+            f"explicit unsupported={unsupported_count} excluded={excluded_count}"
+        ]
+    else:
+        result["completeness"] = "complete"
+        result["completeness_reasons"] = []
+
+    result["valid"] = len(errors) == 0
+    return result
+
+
+def _normalize_line_map(raw: Any) -> Optional[Dict[int, int]]:
+    if not isinstance(raw, dict):
+        return None
+    if "lines" in raw and isinstance(raw["lines"], dict):
+        raw = raw["lines"]
+    lines: Dict[int, int] = {}
+    for key, value in raw.items():
+        try:
+            line = int(key)
+        except (TypeError, ValueError):
+            return None
+        if line <= 0 or not _is_int(value) or value < 0:
+            return None
+        lines[line] = value
+    return lines
+
+
+def _lines_from_hering(hering: Dict[str, Any]) -> Optional[Dict[str, Dict[int, int]]]:
+    if not isinstance(hering, dict):
+        return None
+    if isinstance(hering.get("sites"), list):
+        lines_by_file: Dict[str, Dict[int, int]] = {}
+        for site in hering["sites"]:
+            if not isinstance(site, dict) or site.get("kind") != "line":
+                continue
+            path = site.get("file")
+            line = site.get("line")
+            hits = site.get("hits")
+            if not isinstance(path, str) or not _is_int(line) or line <= 0:
+                continue
+            if not _is_int(hits) or hits < 0:
+                continue
+            file_lines = lines_by_file.setdefault(path, {})
+            file_lines[line] = file_lines.get(line, 0) + hits
+        return lines_by_file
+    if isinstance(hering.get("files"), dict):
+        normalized: Dict[str, Dict[int, int]] = {}
+        for path, raw in hering["files"].items():
+            if not isinstance(path, str):
+                return None
+            line_map = _normalize_line_map(raw)
+            if line_map is None:
+                return None
+            normalized[path] = line_map
+        return normalized
+    return None
+
+
+def _lines_from_native(native: Dict[str, Any]) -> Optional[Dict[str, Dict[int, int]]]:
+    if not isinstance(native, dict):
+        return None
+    if native.get("available") is False or "unavailable_reason" in native:
+        return None
+    files = native.get("files")
+    if not isinstance(files, dict):
+        return None
+    normalized: Dict[str, Dict[int, int]] = {}
+    for path, raw in files.items():
+        if not isinstance(path, str):
+            return None
+        line_map = _normalize_line_map(raw)
+        if line_map is None:
+            return None
+        normalized[path] = line_map
+    return normalized
+
+
+def compare_lines(native: Dict[str, Any], hering: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare native :cover line hits with Hering line-site hits.
+
+    Only common file/line identities form the denominator of percentage
+    comparisons; exclusive identities and disagreement lines are listed
+    explicitly. If raw native line identities are unavailable, the result is
+    marked `available: False` rather than comparing text percentage reports.
+    """
+    native_lines = _lines_from_native(native)
+    hering_lines = _lines_from_hering(hering)
+
+    if native_lines is None:
+        reason = "native line data unavailable"
+        if isinstance(native, dict):
+            reason = native.get("unavailable_reason") or native.get("reason") or reason
+        return {
+            "available": False,
+            "reason": reason,
+            "common_lines": 0,
+            "native_covered_on_common": 0,
+            "hering_covered_on_common": 0,
+            "native_percent_on_common": None,
+            "hering_percent_on_common": None,
+            "disagreements": [],
+            "native_only": [],
+            "hering_only": [],
+            "denominators": {"common": 0, "native_lines": 0, "hering_lines": 0},
+        }
+    if hering_lines is None:
+        return {
+            "available": False,
+            "reason": "Hering line data unavailable",
+            "common_lines": 0,
+            "native_covered_on_common": 0,
+            "hering_covered_on_common": 0,
+            "native_percent_on_common": None,
+            "hering_percent_on_common": None,
+            "disagreements": [],
+            "native_only": [],
+            "hering_only": [],
+            "denominators": {"common": 0, "native_lines": 0, "hering_lines": 0},
+        }
+
+    native_keys = {(path, line) for path, lines in native_lines.items() for line in lines}
+    hering_keys = {(path, line) for path, lines in hering_lines.items() for line in lines}
+
+    common = sorted(native_keys & hering_keys)
+    native_only = sorted(native_keys - hering_keys)
+    hering_only = sorted(hering_keys - native_keys)
+
+    disagreements = []
+    native_covered = 0
+    hering_covered = 0
+    for path, line in common:
+        native_hits = native_lines[path][line]
+        hering_hits = hering_lines[path][line]
+        native_hit = native_hits > 0
+        hering_hit = hering_hits > 0
+        if native_hit:
+            native_covered += 1
+        if hering_hit:
+            hering_covered += 1
+        if native_hit != hering_hit:
+            disagreements.append(
+                {
+                    "file": path,
+                    "line": line,
+                    "native_hits": native_hits,
+                    "hering_hits": hering_hits,
+                    "native_covered": native_hit,
+                    "hering_covered": hering_hit,
+                }
+            )
+
+    total = len(common)
+    return {
+        "available": True,
+        "reason": None,
+        "common_lines": total,
+        "native_covered_on_common": native_covered,
+        "hering_covered_on_common": hering_covered,
+        "native_percent_on_common": None if total == 0 else native_covered * 100.0 / total,
+        "hering_percent_on_common": None if total == 0 else hering_covered * 100.0 / total,
+        "disagreements": disagreements,
+        "native_only": [{"file": path, "line": line} for path, line in native_only],
+        "hering_only": [{"file": path, "line": line} for path, line in hering_only],
+        "denominators": {
+            "common": total,
+            "native_lines": len(native_keys),
+            "hering_lines": len(hering_keys),
+        },
+    }
+
+
+def _stats(values: List[float]) -> Optional[Dict[str, Any]]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {
+        "count": len(ordered),
+        "median": statistics.median(ordered),
+        "min": ordered[0],
+        "max": ordered[-1],
+    }
+
+
+def _numeric_or_none(value: Any) -> bool:
+    return _is_number(value)
+
+
+def summarize(runs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Aggregate benchmark run records into benchmark schema version 1.
+
+    Raw runs are retained; per-target/runtime and per-mode statistics are
+    computed without averaging coverage percentages across targets. Overhead
+    ratios are only produced for comparable successful runs on the same
+    host/runtime with a positive baseline measurement.
+    """
+    runs = [run for run in runs if isinstance(run, dict)]
+    ordered_runs = sorted(
+        runs,
+        key=lambda r: (
+            str(r.get("target", "")),
+            str(r.get("runtime", "")),
+            int(r.get("repetition", 0)) if _is_int(r.get("repetition")) else 0,
+            str(r.get("mode", "")),
+        ),
+    )
+
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for run in ordered_runs:
+        key = (str(run.get("target", "")), str(run.get("runtime", "")))
+        groups.setdefault(key, []).append(run)
+
+    targets: List[Dict[str, Any]] = []
+    for (target, runtime), group in sorted(groups.items()):
+        modes: Dict[str, List[Dict[str, Any]]] = {}
+        for run in group:
+            modes.setdefault(str(run.get("mode", "unknown")), []).append(run)
+
+        mode_summaries: Dict[str, Any] = {}
+        for mode in ("baseline", "native", "hering"):
+            mode_runs = modes.get(mode, [])
+            if not mode_runs:
+                mode_summaries[mode] = {
+                    "runs": 0,
+                    "statuses": [],
+                    "duration_seconds": None,
+                    "peak_rss_bytes": None,
+                    "rss_missing_reasons": [],
+                }
+                continue
+
+            statuses = sorted(str(r.get("status")) for r in mode_runs)
+            durations = [
+                float(r["duration_seconds"])
+                for r in mode_runs
+                if _numeric_or_none(r.get("duration_seconds"))
+            ]
+            rss_values = [
+                int(r["peak_rss_bytes"])
+                for r in mode_runs
+                if _is_int(r.get("peak_rss_bytes")) and r["peak_rss_bytes"] >= 0
+            ]
+            rss_missing = [
+                str(r.get("rss_missing_reason") or "not measured")
+                for r in mode_runs
+                if not (_is_int(r.get("peak_rss_bytes")) and r["peak_rss_bytes"] >= 0)
+            ]
+            rss_methods = sorted(
+                {str(r.get("peak_rss_method")) for r in mode_runs if r.get("peak_rss_method")}
+            )
+            mode_summaries[mode] = {
+                "runs": len(mode_runs),
+                "statuses": statuses,
+                "duration_seconds": _stats(durations),
+                "peak_rss_bytes": _stats(rss_values),
+                "peak_rss_methods": rss_methods,
+                "rss_missing_reasons": sorted(set(rss_missing)),
+            }
+
+        modes_ok = all(
+            mode_summaries[m]["runs"] > 0
+            and any(status == "ok" for status in mode_summaries[m]["statuses"])
+            for m in ("baseline", "native", "hering")
+        )
+
+        parity_values = [
+            r.get("test_parity")
+            for r in group
+            if r.get("test_parity") in ("equal", "mismatch")
+        ]
+        if not parity_values:
+            test_parity = "unknown"
+        elif all(value == "equal" for value in parity_values):
+            test_parity = "equal"
+        else:
+            test_parity = "mismatch"
+
+        report_valid_flags = [
+            r.get("report_valid")
+            for r in group
+            if r.get("mode") == "hering" and r.get("report_valid") is not None
+        ]
+        report_valid = bool(report_valid_flags) and all(bool(v) for v in report_valid_flags)
+
+        comparable = bool(modes_ok and test_parity == "equal" and report_valid)
+        comparison_reasons = []
+        if not modes_ok:
+            comparison_reasons.append("not all three modes have an ok run")
+        if test_parity != "equal":
+            comparison_reasons.append(f"test parity is {test_parity}")
+        if not report_valid:
+            comparison_reasons.append("Hering report not valid for all measured runs")
+
+        overhead: Dict[str, Any] = {
+            "native_duration_ratio": None,
+            "hering_duration_ratio": None,
+            "native_peak_rss_ratio": None,
+            "hering_peak_rss_ratio": None,
+            "comparable": comparable,
+            "reasons": [],
+        }
+        if not comparable:
+            overhead["reasons"] = comparison_reasons
+        else:
+            baseline_dur = mode_summaries["baseline"]["duration_seconds"]
+            native_dur = mode_summaries["native"]["duration_seconds"]
+            hering_dur = mode_summaries["hering"]["duration_seconds"]
+            if not baseline_dur or baseline_dur["median"] is None or baseline_dur["median"] <= 0:
+                overhead["reasons"].append("baseline duration missing or zero")
+            else:
+                if native_dur and native_dur["median"] is not None:
+                    overhead["native_duration_ratio"] = (
+                        native_dur["median"] / baseline_dur["median"]
+                    )
+                if hering_dur and hering_dur["median"] is not None:
+                    overhead["hering_duration_ratio"] = (
+                        hering_dur["median"] / baseline_dur["median"]
+                    )
+            baseline_rss = mode_summaries["baseline"]["peak_rss_bytes"]
+            if not baseline_rss or baseline_rss["median"] is None or baseline_rss["median"] <= 0:
+                overhead["reasons"].append("baseline peak RSS missing or zero")
+            else:
+                for mode_name in ("native", "hering"):
+                    rss = mode_summaries[mode_name]["peak_rss_bytes"]
+                    if rss and rss["median"] is not None:
+                        overhead[f"{mode_name}_peak_rss_ratio"] = (
+                            rss["median"] / baseline_rss["median"]
+                        )
+
+        hering_ok = [
+            r
+            for r in modes.get("hering", [])
+            if r.get("status") == "ok" and isinstance(r.get("coverage"), dict)
+        ]
+        coverage = hering_ok[0]["coverage"] if hering_ok else None
+        coverage_stable = None
+        if hering_ok:
+            coverage_stable = all(r["coverage"] == coverage for r in hering_ok[1:])
+
+        native_comparisons = [
+            r.get("native_comparison")
+            for r in modes.get("native", [])
+            if r.get("status") == "ok" and isinstance(r.get("native_comparison"), dict)
+        ]
+        native_comparison = native_comparisons[0] if native_comparisons else None
+
+        targets.append(
+            {
+                "target": target,
+                "runtime": runtime,
+                "comparable": comparable,
+                "comparison_reasons": comparison_reasons,
+                "test_parity": test_parity,
+                "report_valid": report_valid,
+                "modes": mode_summaries,
+                "overhead": overhead,
+                "coverage": coverage,
+                "coverage_stable": coverage_stable,
+                "native_comparison": native_comparison,
+                "classifications": sorted(
+                    {
+                        str(r.get("classification"))
+                        for r in group
+                        if r.get("classification")
+                    }
+                ),
+            }
+        )
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "benchmark": "hering-ecosystem",
+        "runs": ordered_runs,
+        "targets": targets,
+    }

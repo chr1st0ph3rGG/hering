@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/chr1st0ph3rGG/hering/benchmarks/ecosystem/report.schema.json",
+  "title": "Hering ecosystem benchmark summary (schema version 1)",
+  "type": "object",
+  "required": ["schema_version", "benchmark", "runs", "targets"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "benchmark": {"const": "hering-ecosystem"},
+    "runs": {"type": "array", "items": {"type": "object"}},
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "runtime", "comparable", "test_parity", "modes", "overhead"],
+        "properties": {
+          "target": {"type": "string"},
+          "runtime": {"type": "string"},
+          "comparable": {"type": "boolean"},
+          "comparison_reasons": {"type": "array", "items": {"type": "string"}},
+          "test_parity": {"enum": ["equal", "mismatch", "unknown"]},
+          "report_valid": {"type": "boolean"},
+          "modes": {
+            "type": "object",
+            "required": ["baseline", "native", "hering"],
+            "properties": {
+              "baseline": {"$ref": "#/definitions/mode"},
+              "native": {"$ref": "#/definitions/mode"},
+              "hering": {"$ref": "#/definitions/mode"}
+            }
+          },
+          "overhead": {"type": "object"},
+          "coverage": {"type": ["object", "null"]},
+          "coverage_stable": {"type": ["boolean", "null"]},
+          "native_comparison": {"type": ["object", "null"]},
+          "classifications": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "profile": {"enum": ["core", "full"]},
+    "repetitions": {"type": "integer", "minimum": 1},
+    "runtime": {"type": "object"},
+    "hering": {"type": "object"},
+    "host": {"type": "object"},
+    "generated_at": {"type": "string"},
+    "timeout_seconds": {"type": "number"},
+    "reproducibility": {"type": "object"}
+  },
+  "definitions": {
+    "mode": {
+      "type": "object",
+      "required": ["runs", "statuses"],
+      "properties": {
+        "runs": {"type": "integer", "minimum": 0},
+        "statuses": {"type": "array", "items": {"type": "string"}},
+        "duration_seconds": {"type": ["object", "null"]},
+        "peak_rss_bytes": {"type": ["object", "null"]},
+        "peak_rss_methods": {"type": "array", "items": {"type": "string"}},
+        "rss_missing_reasons": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}
