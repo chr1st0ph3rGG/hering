@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hering-logo.png" alt="Hering logo: a red herring wrapped in a burgundy and cream carpet" width="520" />
+</p>
+
 # Hering
 
 Independent source-level coverage for Elixir, designed for automated software factories.
