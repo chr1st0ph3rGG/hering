@@ -1,0 +1,60 @@
+name: Ecosystem benchmark (opt-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Benchmark profile"
+        type: choice
+        default: core
+        options:
+          - core
+          - full
+      repetitions:
+        description: "Repetitions per target/runtime/mode (minimum 3 for evidence)"
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.18.4"
+            otp: "27.3.4"
+            label: elixir-1.18.4-otp-27.3.4
+          - elixir: "1.20.5"
+            otp: "28.5"
+            label: elixir-1.20.5-otp-28.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s benchmarks/ecosystem -p 'test_*.py'
+
+      - name: Dry run
+        run: |
+          python3 benchmarks/ecosystem/runner.py             --manifest benchmarks/ecosystem/projects.json             --profile "${{ inputs.profile }}"             --out "bench-out/${{ matrix.label }}"             --repetitions "${{ inputs.repetitions }}"             --dry-run
+
+      - name: Run ecosystem benchmark
+        run: |
+          python3 benchmarks/ecosystem/runner.py             --manifest benchmarks/ecosystem/projects.json             --profile "${{ inputs.profile }}"             --out "bench-out/${{ matrix.label }}"             --repetitions "${{ inputs.repetitions }}"             --timeout 900
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecosystem-benchmark-${{ matrix.label }}
+          path: bench-out/
+          if-no-files-found: warn
