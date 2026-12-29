@@ -156,6 +156,31 @@
       "interfaces": "python3 benchmarks/ecosystem/runner.py --manifest PATH --profile core|full --out DIR --repetitions N; versioned summary.json; raw per-run artifacts",
       "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-ecosystem-benchmark.md. Freeze seven upstream revisions; attempt Jason, Decimal, Plug and NimbleParsec on both runtime pairs; at least three distinct required projects comparable on at least one pair. Three repetitions each with unchanged test suite, baseline/native/Hering parity, independent canonical report validation, common-line comparison, unsupported/excluded completeness, timing and RSS, explicit failed/incompatible/flaky results. Opt-in CI; original oracle untouched; no unresolved discovered fidelity regressions at acceptance.",
       "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP13",
+      "priority": "P0",
+      "title": "Fail-closed canonical report validation",
+      "depends": [
+        "WP10"
+      ],
+      "paths": "lib/hering/report.ex; lib/hering/gate.ex; lib/mix/tasks/hering.gate.ex (if needed); test/hering/report_test.exs; test/hering/gate_test.exs; test/integration/agent_test.exs; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Hering.Report.validate!(report) -> canonical map or raises ArgumentError; Hering.Gate.evaluate/2 and mix hering.gate maintain existing contract",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-gate-hardening.md WP13. Reject missing/non-list sites, missing schema/metadata/summary fields, invalid IDs/paths/hits, inconsistent counts/percent and duplicate sites/files. No summary-only acceptance. Require canonical fixture tests, exact thresholds, CLI 0/3/1 semantics, red-to-green regressions, original oracle untouched; blocks release.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP14",
+      "priority": "P0",
+      "title": "Fail-closed diff gate scope and completeness",
+      "depends": [
+        "WP09",
+        "WP13"
+      ],
+      "paths": "lib/hering/diff.ex; test/hering/diff_test.exs; test/integration/diff_integrity_test.exs (if needed); docs/AGENT_INTEGRATION.md",
+      "interfaces": "Hering.Diff.evaluate/2 and evaluate/3 -> result with status, complete, passed, failures; explicit out_of_scope_paths option",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-gate-hardening.md WP14. Changed in-scope .ex/.exs absent from report => incomplete false; unsupported/excluded in touched file => incomplete false; malformed reports/diffs rejected; heuristic-only mapping cannot pass. Explicit out-of-scope and non-applicable changes distinct from measured pass; zero denominator null; covered and uncovered cases remain correct. Real git diff regression, original oracle untouched, both CI pairs; blocks release.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
 }
