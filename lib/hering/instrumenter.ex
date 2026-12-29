@@ -25,18 +25,30 @@ defmodule Hering.Instrumenter do
     * Branch sites for `if` (`then`/`else`) and strict Boolean `and`/`or`
       (`evaluated`/`skipped`), as introduced in WP03.
 
+  Supported in this milestone (WP05) in addition to the above:
+
+    * Decisions: `if`, `unless` (`then` = do-branch, `else` = else-branch),
+      `case` (one `selected` branch site per clause at the clause arrow),
+      `cond` (one `selected` branch site per clause), strict Boolean
+      `and`/`or` and truthy `&&`/`||` (`evaluated`/`skipped` at the operator).
+      Truthy operators preserve their truthy left value; strict-operand
+      errors are preserved.
+    * Conditions: each evaluated atomic predicate gets `true`/`false`
+      condition sites. Predicates are the left/right operands of Boolean
+      operators and the test of `if`/`unless`/`cond`. An operand that is
+      itself a Boolean operator is not given a condition site; its inner
+      operands carry them. A skipped operand gets no outcome. Strict `and`/
+      `or` left operands record their boolean value and raise
+      `BadBooleanError` without an outcome when non-boolean; right operands
+      and `&&`/`||` operands record truthiness (`false`/`nil` are false).
+
   Not yet supported (reported explicitly as `unsupported`, fail-closed):
-  conditions (WP05), guard expressions, constructs whose bodies are macro
-  DSL arguments rather than ordinary expressions (for example `with`), and
-  macro definitions (`defmacro`/`defmacrop`), whose bodies run at compile
-  time.
+  `with` decisions (its body statements and nested supported decisions are
+  still instrumented), guard expressions, and macro definitions
+  (`defmacro`/`defmacrop`), whose bodies run at compile time.
   """
 
   alias Hering.Site
-
-  @unsupported_metrics [
-    {"condition", "condition metric is deferred to WP05; reported unsupported"}
-  ]
 
   @type instrumented :: %{
           ast: Macro.t(),
@@ -74,11 +86,12 @@ defmodule Hering.Instrumenter do
   def instrument(source, file, token)
       when is_binary(source) and is_binary(file) and is_binary(token) do
     with {:ok, ast} <- parse(source) do
-      state = %{file: file, token: token, sites: [], seen: %{}}
+      state = %{file: file, token: token, sites: [], seen: %{}, unsupported: []}
 
       try do
         {instrumented_ast, state} = walk(ast, state)
         sites = state.sites |> Enum.reverse() |> add_line_sites() |> sort_sites()
+        unsupported = state.unsupported |> Enum.reverse() |> sort_unsupported()
 
         case module_names(instrumented_ast) do
           [module] ->
@@ -87,7 +100,7 @@ defmodule Hering.Instrumenter do
                ast: instrumented_ast,
                module: module,
                sites: sites,
-               unsupported: unsupported(file)
+               unsupported: unsupported
              }}
 
           [] ->
@@ -207,7 +220,13 @@ defmodule Hering.Instrumenter do
 
   # --- AST walk ---------------------------------------------------------
 
-  defp walk({:__hering_literal__, _meta, _payload} = node, state), do: {node, state}
+  # Literal wrappers normally wrap plain values, but tuple literals whose
+  # elements are expressions (e.g. `{a && b, c}`) keep their element AST inside
+  # the wrapper; walk those elements so nested decisions are instrumented.
+  defp walk({:__hering_literal__, meta, [payload]}, state) do
+    {payload, state} = walk_literal_payload(payload, state)
+    {{:__hering_literal__, meta, [payload]}, state}
+  end
 
   # Do not instrument code that is not directly executable source:
   # quoted code, module attributes (compile-time) and guards/patterns.
@@ -231,37 +250,33 @@ defmodule Hering.Instrumenter do
   defp walk({:if, meta, [condition, clauses]}, state) when is_list(clauses) do
     if Keyword.keyword?(clauses) do
       {line, column} = location!(meta, "if")
+      {cond_ids, state} = add_condition_sites(state, condition)
       {condition, state} = walk(condition, state)
 
-      {then_ast, state} =
-        case Keyword.fetch(clauses, :do) do
-          {:ok, value} -> walk_body(value, state)
-          :error -> {nil, state}
-        end
-
-      {else_ast, state} =
-        case Keyword.fetch(clauses, :else) do
-          {:ok, value} -> walk_body(value, state)
-          :error -> {nil, state}
-        end
+      {then_ast, state} = walk_branch(clauses, :do, state)
+      {else_ast, state} = walk_branch(clauses, :else, state)
 
       {then_id, state} = add_site(state, "branch", line, column, "then")
       {else_id, state} = add_site(state, "branch", line, column, "else")
 
       variable = Macro.unique_var(:hering_cond, __MODULE__)
 
+      else_hits = branch_hits(else_id, cond_ids, false, state.token)
+      then_hits = branch_hits(then_id, cond_ids, true, state.token)
+
       rewritten =
-        {:case, [line: line, column: column],
+        {:case, [generated: true, line: line, column: column],
          [
            condition,
            [
              do: [
-               {:->, [],
+               {:->, [generated: true],
                 [
                   [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-                  block(hit_call(state.token, else_id), else_ast)
+                  with_hits(else_hits, else_ast, state.token)
                 ]},
-               {:->, [], [[{:_, [], nil}], block(hit_call(state.token, then_id), then_ast)]}
+               {:->, [generated: true],
+                [[{:_, [], nil}], with_hits(then_hits, then_ast, state.token)]}
              ]
            ]
          ]}
@@ -272,56 +287,247 @@ defmodule Hering.Instrumenter do
     end
   end
 
-  # strict Boolean `and`
-  defp walk({:and, meta, [left, right]}, state) do
-    {line, column} = location!(meta, "and")
-    {left, state} = walk(left, state)
-    {right, state} = walk(right, state)
+  # `unless cond do ... else ... end`: "then" labels the do-branch, which
+  # executes for falsy conditions; "else" labels the else-branch.
+  defp walk({:unless, meta, [condition, clauses]}, state) when is_list(clauses) do
+    if Keyword.keyword?(clauses) do
+      {line, column} = location!(meta, "unless")
+      {cond_ids, state} = add_condition_sites(state, condition)
+      {condition, state} = walk(condition, state)
 
-    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
-    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
+      {do_ast, state} = walk_branch(clauses, :do, state)
+      {else_ast, state} = walk_branch(clauses, :else, state)
 
-    variable = Macro.unique_var(:hering_left, __MODULE__)
+      {then_id, state} = add_site(state, "branch", line, column, "then")
+      {else_id, state} = add_site(state, "branch", line, column, "else")
 
-    rewritten =
-      case_rewrite(
-        left,
-        line,
-        column,
-        [
-          {:->, [], [[true], block(hit_call(state.token, evaluated_id), right)]},
-          {:->, [], [[false], block(hit_call(state.token, skipped_id), false)]},
-          {:->, [], [[variable], bad_boolean_error(:and, variable)]}
-        ]
-      )
+      variable = Macro.unique_var(:hering_cond, __MODULE__)
 
-    {rewritten, state}
+      do_hits = branch_hits(then_id, cond_ids, false, state.token)
+      else_hits = branch_hits(else_id, cond_ids, true, state.token)
+
+      rewritten =
+        {:case, [generated: true, line: line, column: column],
+         [
+           condition,
+           [
+             do: [
+               {:->, [generated: true],
+                [
+                  [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+                  with_hits(do_hits, do_ast, state.token)
+                ]},
+               {:->, [generated: true],
+                [[{:_, [], nil}], with_hits(else_hits, else_ast, state.token)]}
+             ]
+           ]
+         ]}
+
+      {rewritten, state}
+    else
+      walk_generic({:unless, meta, [condition, clauses]}, state)
+    end
   end
 
-  # strict Boolean `or`
-  defp walk({:or, meta, [left, right]}, state) do
-    {line, column} = location!(meta, "or")
+  # strict Boolean `and` / `or`
+  defp walk({op, meta, [left, right]}, state) when op in [:and, :or] do
+    {line, column} = location!(meta, Atom.to_string(op))
+    {left_cond, state} = add_condition_sites(state, left)
     {left, state} = walk(left, state)
+    {right_cond, state} = add_condition_sites(state, right)
     {right, state} = walk(right, state)
+
+    right = maybe_wrap_truthy(right, right_cond, line, column, state.token)
 
     {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
     {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
 
     variable = Macro.unique_var(:hering_left, __MODULE__)
 
-    rewritten =
-      case_rewrite(
-        left,
+    clauses =
+      case op do
+        :and ->
+          [
+            {:->, [generated: true],
+             [
+               [true],
+               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [false],
+               with_hits([left_cond_id(left_cond, false), skipped_id], false, state.token)
+             ]},
+            {:->, [generated: true], [[variable], bad_boolean_error(:and, variable)]}
+          ]
+
+        :or ->
+          [
+            {:->, [generated: true],
+             [
+               [true],
+               with_hits([left_cond_id(left_cond, true), skipped_id], true, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [false],
+               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true], [[variable], bad_boolean_error(:or, variable)]}
+          ]
+      end
+
+    {case_rewrite(left, line, column, clauses), state}
+  end
+
+  # truthy `&&` / `||`
+  defp walk({op, meta, [left, right]}, state) when op in [:&&, :||] do
+    {line, column} = location!(meta, Atom.to_string(op))
+    {left_cond, state} = add_condition_sites(state, left)
+    {left, state} = walk(left, state)
+    {right_cond, state} = add_condition_sites(state, right)
+    {right, state} = walk(right, state)
+
+    right = maybe_wrap_truthy(right, right_cond, line, column, state.token)
+
+    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
+    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
+
+    variable = Macro.unique_var(:hering_left, __MODULE__)
+
+    clauses =
+      case op do
+        :&& ->
+          [
+            {:->, [generated: true],
+             [
+               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+               with_hits(
+                 [left_cond_id(left_cond, false), skipped_id],
+                 variable,
+                 state.token
+               )
+             ]},
+            {:->, [generated: true],
+             [
+               [variable],
+               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
+             ]}
+          ]
+
+        :|| ->
+          [
+            {:->, [generated: true],
+             [
+               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [variable],
+               with_hits(
+                 [left_cond_id(left_cond, true), skipped_id],
+                 variable,
+                 state.token
+               )
+             ]}
+          ]
+      end
+
+    {case_rewrite(left, line, column, clauses), state}
+  end
+
+  # `case subject do pattern -> body ... end`: one branch site per clause,
+  # hit when the clause is selected (its body entered).
+  defp walk({:case, meta, [subject, [do: clauses]]}, state) when is_list(clauses) do
+    {subject, state} = walk(subject, state)
+
+    {clauses, state} =
+      Enum.map_reduce(clauses, state, fn
+        {:->, clause_meta, [patterns, body]}, state ->
+          {line, column} = location!(clause_meta, "case clause")
+          {clause_id, state} = add_site(state, "branch", line, column, "selected")
+          {body, state} = walk_body(body, state)
+
+          {{:->, clause_meta, [patterns, block(hit_call(state.token, clause_id), body)]}, state}
+
+        other, state ->
+          {other, state}
+      end)
+
+    {{:case, meta, [subject, [do: clauses]]}, state}
+  end
+
+  # `cond do condition -> body ... end`: condition sites for atomic clause
+  # conditions and one `selected` branch site per clause.
+  defp walk({:cond, meta, [[do: clauses]]}, state) when is_list(clauses) do
+    {clauses, state} =
+      Enum.map_reduce(clauses, state, fn
+        {:->, clause_meta, [[condition], body]}, state ->
+          {line, column} = location!(clause_meta, "cond clause")
+          {cond_ids, state} = add_condition_sites(state, condition)
+          {condition, state} = walk(condition, state)
+
+          condition = maybe_wrap_truthy(condition, cond_ids, line, column, state.token)
+
+          {clause_id, state} = add_site(state, "branch", line, column, "selected")
+          {body, state} = walk_body(body, state)
+
+          {{:->, clause_meta, [[condition], block(hit_call(state.token, clause_id), body)]},
+           state}
+
+        other, state ->
+          {other, state}
+      end)
+
+    {{:cond, meta, [[do: clauses]]}, state}
+  end
+
+  # `with` match decisions are not instrumented yet; reported fail-closed.
+  # Body statements, else-clause bodies and nested supported decisions inside
+  # its match expressions are still instrumented.
+  defp walk({:with, meta, args}, state) when is_list(args) do
+    {line, column} = location!(meta, "with")
+
+    state =
+      add_unsupported(
+        state,
+        "branch",
         line,
         column,
-        [
-          {:->, [], [[true], block(hit_call(state.token, skipped_id), true)]},
-          {:->, [], [[false], block(hit_call(state.token, evaluated_id), right)]},
-          {:->, [], [[variable], bad_boolean_error(:or, variable)]}
-        ]
+        "with/1 decisions are not instrumented in WP05; reported unsupported"
       )
 
-    {rewritten, state}
+    {args, state} =
+      Enum.map_reduce(args, state, fn
+        {:<-, clause_meta, [pattern, expr]}, state ->
+          {expr, state} = walk(expr, state)
+          {{:<-, clause_meta, [pattern, expr]}, state}
+
+        {:=, clause_meta, [pattern, expr]}, state ->
+          {expr, state} = walk(expr, state)
+          {{:=, clause_meta, [pattern, expr]}, state}
+
+        clauses, state when is_list(clauses) ->
+          if Keyword.keyword?(clauses) do
+            Enum.map_reduce(clauses, state, fn
+              {:do, body}, state ->
+                {body, state} = walk_body(body, state)
+                {{:do, body}, state}
+
+              {key, value}, state ->
+                {value, state} = walk(value, state)
+                {{key, value}, state}
+            end)
+          else
+            walk(clauses, state)
+          end
+
+        other, state ->
+          walk(other, state)
+      end)
+
+    {{:with, meta, args}, state}
   end
 
   # Function definitions: heads contain patterns, guards and default
@@ -470,10 +676,87 @@ defmodule Hering.Instrumenter do
     end
   end
 
+  # --- Decision and condition helpers -----------------------------------
+
+  defp walk_branch(clauses, key, state) do
+    case Keyword.fetch(clauses, key) do
+      {:ok, value} -> walk_body(value, state)
+      :error -> {nil, state}
+    end
+  end
+
+  defp boolean_operator?({op, _meta, [_, _]}) when op in [:and, :or, :&&, :||], do: true
+  defp boolean_operator?(_other), do: false
+
+  # Adds `true`/`false` condition sites for an evaluated atomic predicate.
+  # Returns nil when the operand is itself a Boolean operator: its own
+  # operands carry the condition sites instead.
+  defp add_condition_sites(state, operand) do
+    if boolean_operator?(operand) do
+      {nil, state}
+    else
+      {line, column} = statement_location!(operand)
+      {true_id, state} = add_site(state, "condition", line, column, "true")
+      {false_id, state} = add_site(state, "condition", line, column, "false")
+      {{true_id, false_id}, state}
+    end
+  end
+
+  defp left_cond_id(nil, _polarity), do: nil
+  defp left_cond_id({true_id, _false_id}, true), do: true_id
+  defp left_cond_id({_true_id, false_id}, false), do: false_id
+
+  defp branch_hits(branch_id, nil, _polarity, _token), do: [branch_id]
+
+  defp branch_hits(branch_id, cond_ids, polarity, _token) do
+    [left_cond_id(cond_ids, polarity), branch_id]
+  end
+
+  # Wraps an evaluated truthy predicate so its truthiness outcome is
+  # recorded while the original value is returned unchanged.
+  defp maybe_wrap_truthy(expr, nil, _line, _column, _token), do: expr
+
+  defp maybe_wrap_truthy(expr, {true_id, false_id}, line, column, token) do
+    variable = Macro.unique_var(:hering_truthy, __MODULE__)
+
+    {:case, [generated: true, line: line, column: column],
+     [
+       expr,
+       [
+         do: [
+           {:->, [generated: true],
+            [
+              [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+              block(hit_call(token, false_id), variable)
+            ]},
+           {:->, [generated: true], [[variable], block(hit_call(token, true_id), variable)]}
+         ]
+       ]
+     ]}
+  end
+
+  defp with_hits(ids, expr, token) do
+    ids
+    |> Enum.reject(&is_nil/1)
+    |> Enum.reverse()
+    |> Enum.reduce(expr, fn id, acc -> block(hit_call(token, id), acc) end)
+  end
+
+  defp walk_literal_payload(payload, state) when is_tuple(payload) do
+    {items, state} = payload |> Tuple.to_list() |> walk_list(state)
+    {List.to_tuple(items), state}
+  end
+
+  defp walk_literal_payload(payload, state) when is_list(payload) do
+    walk_list(payload, state)
+  end
+
+  defp walk_literal_payload(payload, state), do: {payload, state}
+
   # --- Generated code helpers -------------------------------------------
 
   defp case_rewrite(left, line, column, clauses) do
-    {:case, [line: line, column: column], [left, [do: clauses]]}
+    {:case, [generated: true, line: line, column: column], [left, [do: clauses]]}
   end
 
   defp block(first, second), do: {:__block__, [], [first, second]}
@@ -503,6 +786,24 @@ defmodule Hering.Instrumenter do
         raise ArgumentError,
               "cannot instrument #{construct} without source line and column metadata"
     end
+  end
+
+  defp add_unsupported(state, kind, line, column, reason) do
+    entry = %{
+      "file" => state.file,
+      "line" => line,
+      "column" => column,
+      "kind" => kind,
+      "reason" => reason
+    }
+
+    %{state | unsupported: [entry | state.unsupported]}
+  end
+
+  defp sort_unsupported(entries) do
+    Enum.sort_by(entries, fn entry ->
+      {entry["file"], entry["line"], entry["column"], entry["kind"], entry["reason"]}
+    end)
   end
 
   defp add_site(state, kind, line, column, outcome) do
@@ -555,12 +856,6 @@ defmodule Hering.Instrumenter do
     Enum.sort_by(sites, fn site ->
       {site["file"], site["line"], site["column"], site["kind"], site["outcome"] || "",
        site["id"]}
-    end)
-  end
-
-  defp unsupported(file) do
-    Enum.map(@unsupported_metrics, fn {kind, reason} ->
-      %{"file" => file, "line" => 1, "column" => 1, "kind" => kind, "reason" => reason}
     end)
   end
 
