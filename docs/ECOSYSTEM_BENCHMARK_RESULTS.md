@@ -1,13 +1,13 @@
-# Ecosystem benchmark results (WP12, refreshed WP24)
+# Ecosystem benchmark results (WP12, refreshed WP25)
 
 Recorded 2026-12-29 from the local evidence runs described in
-`docs/ECOSYSTEM_BENCHMARK.md`, refreshed after the WP24 runtime-finalization
-change (base includes WP19). Hering tree: commit
-`a1e4e4923b3c8e9d7336e6a4bf32283f0a98ef09` (clean). Raw artifacts:
-`.hering/evidence/WP24/core-1.18.4-otp-27.3.4/` and
-`.hering/evidence/WP24/core-1.20.5-otp-28.5/` (gitignored; earlier
-WP12/WP18/WP19 artifacts remain under `.hering/evidence/`). Each summary was
-generated with `--profile core --repetitions 3 --timeout 120`; both runner
+`docs/ECOSYSTEM_BENCHMARK.md`, refreshed after the WP25 publication-ownership
+change (base includes WP19 and WP24). Hering tree: commit
+`9a22f8465d6de12d4e191a0827d60135103722f9` (clean). Raw artifacts:
+`.hering/evidence/WP25/core-1.18.4-otp-27.3.4/` and
+`.hering/evidence/WP25/core-1.20.5-otp-28.5/` (gitignored; earlier
+WP12/WP18/WP19/WP24 artifacts remain under `.hering/evidence/`). Each summary
+was generated with `--profile core --repetitions 3 --timeout 120`; both runner
 commands exited 0. Manifest pins are the seven projects in
 `benchmarks/ecosystem/projects.json` (table in `docs/ECOSYSTEM_BENCHMARK.md`);
 only the four required (`core`) targets were measured.
@@ -53,15 +53,19 @@ external macro expansion indicators exist (`use`/`import`/`require` in source)
 and explicit unsupported entries exist. They are not full-coverage claims.
 Metric kinds are separate.
 
-Relative to the WP19 refresh, WP24 on the merged base keeps the same source
+Relative to the WP19 refresh, WP25 on the merged base keeps the same source
 inventory, supported metric counts, unsupported inventory (181/163/163/444)
 and native-line comparisons. Hering duration overhead increased because every
-recorded hit now accounts for in-flight admission and writer quiescence. For
-the Plug target, the produced report marks all metrics `"incomplete"` because
-supervised Plug application processes are still alive at finalization (the
-documented WP24 active-writer admission boundary); the benchmark source-coverage
-`completeness` column is the runner's independent source-completeness result
-(`unknown`).
+recorded hit accounts for in-flight admission and writer quiescence (WP24),
+while WP25's controller publication lock adds negligible controller-start
+cost. For the Plug target, the produced report marks all metrics
+`"incomplete"` because supervised Plug application processes are still alive
+at finalization (the documented WP24 active-writer admission boundary); the
+benchmark source-coverage `completeness` column is the runner's independent
+source-completeness result (`unknown`). One earlier WP25 1.18.4 attempt was
+discarded after an upstream Plug test hit a temp-file/partition-timing flake
+(not a report or coverage failure); the retained evidence run has all 36 runs
+`ok` on both runtime pairs.
 
 | Target | line | statement | function | branch | condition | completeness | unsupported | excluded |
 |---|---|---|---|---|---|---|---|---|
@@ -170,19 +174,19 @@ raw min/median/max retained, not a global overhead percentage.
 
 | Target | baseline dur s | baseline RSS MiB | native dur s | native RSS MiB | Hering dur s | Hering RSS MiB | native dur ratio | Hering dur ratio | native RSS ratio | Hering RSS ratio |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| decimal | 3.26 (3.06–3.26) | 315.1 (308.6–347.4) | 3.66 (3.56–3.96) | 352.9 (312.4–357.3) | 13.13 (13.03–13.93) | 95.0 (94.2–99.2) | 1.12 | 4.03 | 1.12 | 0.30 |
-| jason | 0.90 (0.85–0.95) | 145.2 (141.6–152.1) | 2.06 (2.05–2.36) | 194.8 (194.1–206.7) | 3.86 (3.41–3.96) | 89.0 (88.3–93.9) | 2.28 | 4.28 | 1.34 | 0.61 |
-| nimble_parsec | 1.81 (1.80–2.11) | 308.0 (306.7–309.0) | 2.11 (2.00–2.36) | 301.7 (299.7–302.1) | 2.66 (2.61–2.76) | 90.3 (84.3–90.5) | 1.17 | 1.47 | 0.98 | 0.29 |
-| plug | 2.71 (2.71–2.91) | 202.9 (197.1–206.0) | 3.91 (3.86–3.91) | 213.6 (192.2–214.6) | 10.43 (10.27–10.93) | 104.8 (104.5–111.0) | 1.44 | 3.85 | 1.05 | 0.52 |
+| decimal | 3.46 (2.91–3.46) | 316.0 (298.4–349.3) | 3.51 (3.46–3.96) | 349.5 (309.8–350.6) | 12.83 (11.92–13.28) | 94.1 (93.9–95.1) | 1.01 | 3.71 | 1.11 | 0.30 |
+| jason | 0.90 (0.85–1.00) | 143.0 (142.3–160.5) | 2.00 (2.00–2.51) | 203.1 (201.5–205.1) | 3.46 (3.41–3.46) | 89.0 (88.8–89.4) | 2.22 | 3.83 | 1.42 | 0.62 |
+| nimble_parsec | 1.96 (1.85–2.01) | 299.4 (284.6–305.4) | 2.21 (2.16–2.26) | 303.8 (301.7–305.2) | 2.71 (2.51–3.11) | 89.3 (84.7–91.7) | 1.13 | 1.38 | 1.01 | 0.30 |
+| plug | 2.66 (2.61–2.66) | 197.0 (185.9–217.5) | 3.86 (3.76–3.96) | 207.7 (198.5–212.8) | 10.52 (10.07–10.88) | 110.2 (110.1–110.4) | 1.45 | 3.96 | 1.05 | 0.56 |
 
 ### Elixir 1.18.4 / OTP 27.3.4
 
 | Target | baseline dur s | baseline RSS MiB | native dur s | native RSS MiB | Hering dur s | Hering RSS MiB | native dur ratio | Hering dur ratio | native RSS ratio | Hering RSS ratio |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| decimal | 2.91 (2.86–3.31) | 312.4 (299.5–314.8) | 3.41 (3.41–3.56) | 303.4 (272.1–321.3) | 12.83 (12.68–13.88) | 99.2 (99.0–101.4) | 1.17 | 4.40 | 0.97 | 0.32 |
-| jason | 0.95 (0.90–1.00) | 131.4 (129.7–138.5) | 2.26 (2.26–2.31) | 228.1 (226.8–239.5) | 3.76 (3.71–4.41) | 91.5 (87.9–92.6) | 2.37 | 3.94 | 1.74 | 0.70 |
-| nimble_parsec | 1.90 (1.75–1.96) | 329.8 (327.5–335.6) | 1.95 (1.95–2.00) | 331.2 (327.7–339.1) | 2.61 (2.61–2.66) | 89.3 (87.4–92.0) | 1.03 | 1.37 | 1.00 | 0.27 |
-| plug | 2.71 (2.61–2.81) | 195.2 (188.7–201.4) | 4.11 (3.86–4.16) | 196.8 (193.6–203.6) | 11.73 (10.12–11.78) | 112.2 (111.6–113.1) | 1.52 | 4.33 | 1.01 | 0.57 |
+| decimal | 2.91 (2.91–3.11) | 299.9 (262.8–311.6) | 3.56 (3.16–3.71) | 303.3 (292.4–310.8) | 13.58 (12.03–14.08) | 99.0 (98.9–101.2) | 1.22 | 4.67 | 1.01 | 0.33 |
+| jason | 0.85 (0.85–0.95) | 130.3 (127.5–133.7) | 2.41 (2.31–2.71) | 251.8 (225.2–253.2) | 3.71 (3.66–4.11) | 89.0 (88.9–92.3) | 2.82 | 4.35 | 1.93 | 0.68 |
+| nimble_parsec | 1.96 (1.80–2.06) | 328.3 (321.2–334.5) | 2.21 (1.95–2.26) | 332.9 (330.8–333.7) | 2.91 (2.66–2.91) | 87.5 (87.3–87.8) | 1.13 | 1.49 | 1.01 | 0.27 |
+| plug | 2.61 (2.61–2.71) | 198.6 (189.5–199.4) | 3.71 (3.66–3.76) | 195.2 (194.1–195.7) | 10.52 (9.97–11.22) | 112.3 (111.8–115.5) | 1.42 | 4.04 | 0.98 | 0.57 |
 
 All measurements are from the single local container host; they indicate
 relative behavior on this corpus only, with no cross-host or production
@@ -200,10 +204,10 @@ directories.
   `completeness: unknown` due to explicit unsupported sites and external macro
   expansion indicators. Guards/macros/`with`/`for`/`try`/`receive`/default
   arguments/compile-time constructs/unknown external macros are counted as
-  unsupported entries by kind/reason, never as covered. For Plug, the WP24
+  unsupported entries by kind/reason, never as covered. For Plug, the WP25
   report itself marks all metrics `"incomplete"` because supervised application
-  processes remain alive at finalization (active-writer evidence); no complete
-  claim is made.
+  processes remain alive at finalization (WP24 active-writer evidence); no
+  complete claim is made.
 - Decimal and Jason have `coverage_stable: false` because upstream
   property-based tests randomize exercised paths per repetition (native
   `:cover` agrees). Their table values are the first repetition; raw runs
