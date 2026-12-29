@@ -897,7 +897,6 @@ def execute_case(ctx: TargetContext, mode: str, seed: int, workdir: Path) -> Dic
     case_dir = workdir
     if case_dir.exists():
         shutil.rmtree(case_dir)
-    case_dir.mkdir(parents=True)
     try:
         _copy_tree(ctx.template, case_dir)
     except Exception as exc:  # pragma: no cover - defensive
