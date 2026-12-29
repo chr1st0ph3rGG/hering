@@ -795,7 +795,14 @@ def prepare_target(ctx: TargetContext) -> None:
         k: v for k, v in ctx.original_fingerprint.items() if k != "mix.lock"
     }
     if after_fp != before_fp_no_lock:
-        raise RunnerError("source files changed during target preparation")
+        changed = sorted(
+            key
+            for key in set(after_fp) | set(before_fp_no_lock)
+            if after_fp.get(key) != before_fp_no_lock.get(key)
+        )
+        raise RunnerError(
+            f"source files changed during target preparation: {changed[:20]}"
+        )
     if ctx.frozen_lock_sha256 and ctx.lock_original_present and ctx.frozen_lock_sha256 != ctx.lock_original_sha256:
         ctx.setup_logs.append(
             {
