@@ -791,9 +791,7 @@ def prepare_target(ctx: TargetContext) -> None:
         raise RunnerError(f"mix deps.compile failed with exit {res['exit_code']}")
 
     after_fp = fingerprint_tree(template, include_lock=False)
-    before_fp_no_lock = {
-        k: v for k, v in ctx.original_fingerprint.items() if k != "mix.lock"
-    }
+    before_fp_no_lock = _without_lockfiles(ctx.original_fingerprint)
     if after_fp != before_fp_no_lock:
         changed = sorted(
             key
@@ -814,9 +812,17 @@ def prepare_target(ctx: TargetContext) -> None:
         )
 
 
+def _without_lockfiles(fingerprint: Dict[str, str]) -> Dict[str, str]:
+    return {
+        key: value
+        for key, value in fingerprint.items()
+        if Path(key).name != "mix.lock"
+    }
+
+
 def _mode_tree_check(ctx: TargetContext, case_dir: Path) -> Dict[str, Any]:
     current = fingerprint_tree(case_dir, include_lock=False)
-    expected = {k: v for k, v in ctx.original_fingerprint.items() if k != "mix.lock"}
+    expected = _without_lockfiles(ctx.original_fingerprint)
     sources_ok = current == expected
     lock_file = case_dir / "mix.lock"
     if ctx.frozen_lock_sha256 is None:
