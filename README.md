@@ -4,6 +4,8 @@
 
 # Hering
 
+**Coverage without red herrings.**
+
 Independent source-level coverage for Elixir, designed for automated software factories.
 
 Hering aims to measure what executed, what did not, and what cannot yet be measured. It must not infer branch coverage from line coverage or silently drop unsupported constructs.
