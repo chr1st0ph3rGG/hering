@@ -1006,7 +1006,7 @@ defmodule Hering.Instrumenter do
   defp block(first, second), do: {:__block__, [], [first, second]}
 
   defp hit_call(token, site_id) do
-    {{:., [generated: true], [{:__aliases__, [generated: true], [:Hering, :Runtime]}, :hit]},
+    {{:., [generated: true], [{:__aliases__, [generated: true], [:Hering, :Runtime]}, :record]},
      [generated: true], [token, site_id]}
   end
 
