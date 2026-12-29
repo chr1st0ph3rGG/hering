@@ -2,15 +2,36 @@ defmodule Hering.Runtime do
   @moduledoc """
   Per-run hit counters for Hering sites.
 
-  `start/1` creates an isolated ETS table holding one counter per inventory
-  site ID. Counters are updated atomically, so concurrent processes can call
-  `hit/2` on the same run without losing increments. Runs never share
-  counters; the only global state is a small registry mapping opaque run
-  tokens to their tables, which lets instrumented code address its run with a
-  literal token embedded at compile time.
+  `start/2` reserves an opaque run token atomically in the OTP-owned
+  `Hering.Runtime.Registry` and creates an isolated counter table owned by
+  that registry. Counters are updated atomically, so concurrent processes can
+  record hits on the same run without losing increments. Runs never share
+  counters.
+
+  Lifecycle:
+
+    * `hit/2` is the strict public API: unknown IDs, closed runs and invalid
+      run handles raise `ArgumentError`.
+    * `record/2` is the internal injected-code API: it returns `:ok` and never
+      raises solely because a run has closed, the token is unknown or its
+      registry disappeared. If an active run encounters an unexpected counter
+      error (for example an unknown site ID), the run is marked incomplete and
+      `close/1` reports `{:error, {:incomplete, reason}}` instead of silently
+      dropping the error.
+    * `snapshot/1` returns current counts for an active, non-invalidated run and
+      raises for stopped, closed or invalidated runs.
+    * `close/1` is the finalization operation: after callers have joined all
+      known writers it atomically returns `{:ok, counts}` once and removes the
+      run and its token reservation. Repeated or stale closes return
+      `{:error, :closed}` without affecting a newer run that reuses the token.
+    * `stop/1` is idempotent cleanup; it only releases the exact counter table
+      generation in the handle and never removes a replacement run.
   """
 
-  @registry :hering_runtime_registry
+  alias Hering.Runtime.Registry
+
+  @registry_table :hering_runtime_registry
+  @invalid_marker :"$hering_invalid"
 
   @enforce_keys [:token, :table]
   defstruct [:token, :table]
@@ -31,91 +52,142 @@ defmodule Hering.Runtime do
   Starts a new isolated run for the given site IDs.
 
   The inventory contains every ID with a zero counter. Duplicate or invalid
-  IDs raise `ArgumentError`.
-
-  The optional `:token` is used by the instrumenter, which embeds the token in
-  the compiled code before the run exists. Tokens must be non-empty binaries
-  and must not collide with an active run.
+  IDs raise `ArgumentError`. Explicit tokens are reserved atomically; a
+  duplicate active token raises `ArgumentError`.
   """
   @spec start([String.t()], keyword()) :: {:ok, t()}
   def start(site_ids, opts \\ []) when is_list(site_ids) and is_list(opts) do
-    ensure_registry()
-    cleanup_stale_registry_entries()
     validate_ids!(site_ids)
     token = validate_token!(Keyword.get(opts, :token) || new_token())
 
-    if :ets.member(@registry, token) do
-      raise ArgumentError, "duplicate runtime token"
+    case reserve_token(token, site_ids, 2) do
+      {:ok, table} ->
+        {:ok, %__MODULE__{token: token, table: table}}
+
+      {:error, :duplicate_token} ->
+        raise ArgumentError, "duplicate runtime token"
+
+      {:error, reason} ->
+        raise ArgumentError,
+              "could not start Hering runtime registry: #{inspect(reason)}"
     end
-
-    table =
-      :ets.new(:hering_hits, [
-        :set,
-        :public,
-        write_concurrency: true,
-        read_concurrency: true
-      ])
-
-    true = :ets.insert(table, Enum.map(site_ids, &{&1, 0}))
-    true = :ets.insert(@registry, {token, table})
-
-    {:ok, %__MODULE__{token: token, table: table}}
   end
 
   @doc """
-  Records one hit for `id` in `run`.
+  Records one hit for `id` through the strict public API.
 
-  Accepts a run handle or its embedded token. Unknown IDs and stopped runs
-  raise `ArgumentError`.
+  Accepts a run handle or its embedded token. Unknown IDs, stopped/closed runs,
+  invalidated runs and invalid IDs raise `ArgumentError`.
   """
   @spec hit(t() | String.t(), String.t()) :: :ok
   def hit(run_or_token, id)
 
-  def hit(%__MODULE__{table: table}, id), do: do_hit(table, id)
+  def hit(%__MODULE__{token: token, table: table}, id) do
+    ensure_handle_active!(token, table)
+    do_hit(table, id)
+  end
 
   def hit(token, id) when is_binary(token) do
-    case lookup_token(token) do
-      {:ok, table} -> do_hit(table, id)
-      :error -> raise ArgumentError, "unknown or stopped Hering runtime token"
+    case lookup_table(token) do
+      {:ok, table} ->
+        ensure_table_not_invalidated!(table)
+        do_hit(table, id)
+
+      :error ->
+        raise ArgumentError, "unknown or stopped Hering runtime token"
     end
   end
+
+  def hit(_token, id) do
+    raise ArgumentError, "invalid site id: #{inspect(id)}"
+  end
+
+  @doc """
+  Internal injected-code hit recorder that is closed-run tolerant.
+
+  Returns `:ok` without raising when `token` is unknown, the run has been
+  closed/stopped or the registry disappeared. An unexpected counter error on
+  an active run marks that run's evidence incomplete for `close/1`.
+  """
+  @spec record(String.t(), String.t()) :: :ok
+  def record(token, id) when is_binary(token) and is_binary(id) do
+    case lookup_table(token) do
+      {:ok, table} -> record_on_table(table, id)
+      :error -> :ok
+    end
+  end
+
+  def record(_token, _id), do: :ok
 
   @doc """
   Returns the current hit counts as a map of site ID to non-negative integer.
   """
   @spec snapshot(t()) :: %{String.t() => non_neg_integer()}
-  def snapshot(%__MODULE__{table: table}) do
-    ensure_active!(table)
-    table |> :ets.tab2list() |> Map.new()
+  def snapshot(%__MODULE__{token: token, table: table}) do
+    case lookup_table(token) do
+      {:ok, ^table} ->
+        ensure_table_not_invalidated!(table)
+
+        counts =
+          try do
+            :ets.tab2list(table)
+          rescue
+            ArgumentError -> raise ArgumentError, "Hering runtime is stopped or closed"
+          end
+
+        for {id, hits} <- counts, is_binary(id), into: %{}, do: {id, hits}
+
+      _missing_or_replaced ->
+        raise ArgumentError, "Hering runtime is stopped or closed"
+    end
+  end
+
+  @doc """
+  Finalizes a run and returns its exact joined counts once.
+
+  After all known writers have joined, `{:ok, counts}` includes every admitted
+  hit. Concurrent or repeated finalization returns `{:error, :closed}` for
+  losers. If an unexpected counter error was recorded, returns
+  `{:error, {:incomplete, reason}}`.
+  """
+  @spec close(t()) :: {:ok, map()} | {:error, term()}
+  def close(%__MODULE__{token: token, table: table}) do
+    Registry.close(token, table)
   end
 
   @doc """
   Stops a run and frees its counters. Calling `stop/1` repeatedly is safe and
-  returns `:ok`.
+  returns `:ok`; a stale handle never removes a newer run with the same token.
   """
   @spec stop(t()) :: :ok
   def stop(%__MODULE__{token: token, table: table}) do
-    if :ets.whereis(@registry) != :undefined do
-      :ets.delete(@registry, token)
-    end
+    Registry.release(token, table)
+  end
 
-    try do
-      :ets.delete(table)
-    rescue
-      ArgumentError -> :ok
-    end
+  defp reserve_token(token, site_ids, attempts) do
+    case Registry.reserve(token, site_ids) do
+      {:ok, table} ->
+        {:ok, table}
 
-    :ok
+      {:error, {:registry_unavailable, _reason}} when attempts > 1 ->
+        reserve_token(token, site_ids, attempts - 1)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   defp do_hit(table, id) when is_binary(id) do
-    ensure_active!(table)
-
     try do
       :ets.update_counter(table, id, {2, 1})
       :ok
     rescue
-      ArgumentError -> raise ArgumentError, "unknown site id: #{inspect(id)}"
+      ArgumentError ->
+        if :ets.info(table) == :undefined do
+          raise ArgumentError, "Hering runtime is stopped or closed"
+        else
+          raise ArgumentError, "unknown site id: #{inspect(id)}"
+        end
     end
   end
 
@@ -123,21 +195,53 @@ defmodule Hering.Runtime do
     raise ArgumentError, "invalid site id: #{inspect(id)}"
   end
 
-  defp ensure_active!(table) do
-    if :ets.info(table) == :undefined do
-      raise ArgumentError, "Hering runtime is stopped"
+  defp record_on_table(table, id) do
+    try do
+      :ets.update_counter(table, id, {2, 1})
+      :ok
+    rescue
+      ArgumentError -> mark_table_invalid(table, :unexpected_counter_error)
     end
   end
 
-  defp lookup_token(token) do
-    if :ets.whereis(@registry) == :undefined do
-      :error
-    else
-      case :ets.lookup(@registry, token) do
-        [{^token, table}] -> {:ok, table}
-        [] -> :error
-      end
+  defp mark_table_invalid(table, reason) do
+    try do
+      :ets.insert_new(table, {@invalid_marker, reason})
+      :ok
+    rescue
+      ArgumentError -> :ok
     end
+  end
+
+  defp ensure_handle_active!(token, table) do
+    case lookup_table(token) do
+      {:ok, ^table} -> ensure_table_not_invalidated!(table)
+      _missing_or_replaced -> raise ArgumentError, "Hering runtime is stopped or closed"
+    end
+  end
+
+  defp ensure_table_not_invalidated!(table) do
+    marker = @invalid_marker
+
+    case :ets.lookup(table, marker) do
+      [{^marker, reason}] ->
+        raise ArgumentError, "Hering runtime is invalidated: #{inspect(reason)}"
+
+      [] ->
+        :ok
+    end
+  rescue
+    ArgumentError ->
+      raise ArgumentError, "Hering runtime is stopped, closed or invalidated"
+  end
+
+  defp lookup_table(token) do
+    case :ets.lookup(@registry_table, token) do
+      [{^token, table}] -> {:ok, table}
+      [] -> :error
+    end
+  rescue
+    ArgumentError -> :error
   end
 
   defp validate_token!(token) when is_binary(token) and token != "", do: token
@@ -156,49 +260,5 @@ defmodule Hering.Runtime do
     if length(Enum.uniq(ids)) != length(ids) do
       raise ArgumentError, "duplicate site id in runtime inventory"
     end
-  end
-
-  defp ensure_registry do
-    case :ets.whereis(@registry) do
-      :undefined ->
-        # The registry table must outlive the process that happens to start
-        # the first run, so a dedicated unlinked owner process holds it.
-        spawn(fn ->
-          try do
-            :ets.new(@registry, [:named_table, :set, :public, read_concurrency: true])
-            Process.sleep(:infinity)
-          rescue
-            ArgumentError -> :ok
-          end
-        end)
-
-        wait_for_registry(1_000)
-
-      tid ->
-        tid
-    end
-  end
-
-  defp wait_for_registry(0) do
-    raise ArgumentError, "could not create Hering runtime registry"
-  end
-
-  defp wait_for_registry(attempts) do
-    case :ets.whereis(@registry) do
-      :undefined ->
-        Process.sleep(1)
-        wait_for_registry(attempts - 1)
-
-      tid ->
-        tid
-    end
-  end
-
-  defp cleanup_stale_registry_entries do
-    for {token, table} <- :ets.tab2list(@registry), :ets.info(table) == :undefined do
-      :ets.delete(@registry, token)
-    end
-
-    :ok
   end
 end
