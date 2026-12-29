@@ -37,7 +37,7 @@
         }
       }
     },
-    "profile": {"enum": ["core", "full"]},
+    "profile": {"enum": ["smoke", "core", "full"]},
     "repetitions": {"type": "integer", "minimum": 1},
     "runtime": {"type": "object"},
     "hering": {"type": "object"},

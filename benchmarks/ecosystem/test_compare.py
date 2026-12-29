@@ -344,6 +344,19 @@ class SummarizeTests(unittest.TestCase):
         self.assertTrue(target["coverage_stable"])
         self.assertIsNotNone(target["coverage"])
 
+    def test_smoke_single_repetition_does_not_claim_coverage_stability(self):
+        target = compare.summarize(
+            self.ok_runs(), min_stability_repetitions=2
+        )["targets"][0]
+        self.assertIsNone(target["coverage_stable"])
+        self.assertTrue(target["comparable"])
+        self.assertIsNotNone(target["coverage"])
+        second = [dict(r, repetition=1) for r in self.ok_runs()]
+        target = compare.summarize(
+            self.ok_runs() + second, min_stability_repetitions=2
+        )["targets"][0]
+        self.assertTrue(target["coverage_stable"])
+
     def test_no_overhead_ratio_when_baseline_zero_or_missing(self):
         runs = self.ok_runs()
         runs[0]["duration_seconds"] = 0.0

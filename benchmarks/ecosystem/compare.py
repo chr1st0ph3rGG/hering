@@ -522,7 +522,9 @@ def _numeric_or_none(value: Any) -> bool:
     return _is_number(value)
 
 
-def summarize(runs: List[Dict[str, Any]]) -> Dict[str, Any]:
+def summarize(
+    runs: List[Dict[str, Any]], *, min_stability_repetitions: int = 1
+) -> Dict[str, Any]:
     """Aggregate benchmark run records into benchmark schema version 1.
 
     Raw runs are retained; per-target/runtime and per-mode statistics are
@@ -670,7 +672,7 @@ def summarize(runs: List[Dict[str, Any]]) -> Dict[str, Any]:
         ]
         coverage = hering_ok[0]["coverage"] if hering_ok else None
         coverage_stable = None
-        if hering_ok:
+        if len({r.get("repetition") for r in hering_ok}) >= min_stability_repetitions:
             coverage_stable = all(r["coverage"] == coverage for r in hering_ok[1:])
 
         native_comparisons = [

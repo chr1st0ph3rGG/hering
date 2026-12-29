@@ -147,6 +147,49 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(target["modes"], ["baseline", "native", "hering"])
             self.assertRegex(target["commit"], r"^[0-9a-f]{40}$")
 
+    def test_smoke_profile_defaults_to_pinned_jason_single_repetition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "smoke"
+            with mock.patch.object(
+                runner.subprocess, "run", side_effect=AssertionError("subprocess called")
+            ):
+                buffer = StringIO()
+                with redirect_stdout(buffer):
+                    code = runner.cli([
+                        "--manifest", str(MANIFEST_PATH),
+                        "--profile", "smoke", "--out", str(out), "--dry-run",
+                    ])
+        self.assertEqual(code, 0)
+        plan = json.loads(buffer.getvalue())
+        self.assertEqual(plan["profile"], "smoke")
+        self.assertEqual(plan["repetitions"], 1)
+        self.assertEqual(plan["seeds"], [1000])
+        self.assertEqual([t["id"] for t in plan["targets"]], ["jason"])
+        self.assertEqual(plan["targets"][0]["commit"], "4ede42858eb19f80ec9e863aab52df466eab8608")
+        self.assertEqual(plan["targets"][0]["modes"], ["baseline", "native", "hering"])
+
+    def test_smoke_timeout_and_repetition_defaults_do_not_change_core(self):
+        for profile, repetitions, timeout in (
+            ("smoke", 1, 120.0),
+            ("core", 3, 900.0),
+            ("full", 3, 900.0),
+        ):
+            with mock.patch.object(runner, "run_benchmark", return_value=0) as run:
+                self.assertEqual(runner.cli([
+                    "--manifest", str(MANIFEST_PATH),
+                    "--profile", profile, "--out", "/tmp/hering-smoke",
+                ]), 0)
+            self.assertEqual(run.call_args.args[3], repetitions)
+            self.assertEqual(run.call_args.kwargs["timeout"], timeout)
+        with mock.patch.object(runner, "run_benchmark", return_value=0) as run:
+            self.assertEqual(runner.cli([
+                "--manifest", str(MANIFEST_PATH),
+                "--profile", "smoke", "--out", "/tmp/hering-smoke",
+                "--repetitions", "2", "--timeout", "60",
+            ]), 0)
+        self.assertEqual(run.call_args.args[3], 2)
+        self.assertEqual(run.call_args.kwargs["timeout"], 60.0)
+
     def test_full_profile_lists_all_seven_targets_and_invalid_repetitions_rejected(self):
         manifest = base_manifest()
         plan = runner.build_plan(manifest, "full", 3, Path("/tmp/hering-bench-plan"))

@@ -8,7 +8,7 @@ engine. Python 3 standard library only; no product runtime dependency.
 
 - `projects.json` — frozen corpus manifest (seven upstream projects pinned to
   exact 40-hex commits) and runtime pairs.
-- `runner.py` — CLI driver: `python3 runner.py --manifest PATH --profile core|full --out DIR --repetitions N`.
+- `runner.py` — CLI driver: `python3 runner.py --manifest PATH --profile smoke|core|full --out DIR --repetitions N`.
   Extra options: `--dry-run`, `--timeout SECONDS`, `--keep-workdir`.
 - `compare.py` — independent canonical report validator, native/common-line
   comparator and summary aggregator (benchmark schema version 1).
@@ -18,6 +18,30 @@ engine. Python 3 standard library only; no product runtime dependency.
 - `export_native.exs` — exports Erlang `:cover` per-line call counts from
   `mix test --cover --export-coverage` data into canonical JSON.
 - `test_runner.py`, `test_compare.py` — standard-library `unittest` suites.
+
+## Quick smoke benchmark (optional)
+
+Run only the existing pinned Jason target, with one seed (1000), on the
+currently active pinned runtime. The runner still executes baseline, native
+and Hering modes, checks test parity and validates the report independently.
+
+```sh
+python3 benchmarks/ecosystem/runner.py \
+  --manifest benchmarks/ecosystem/projects.json \
+  --profile smoke --out .hering/evidence/smoke
+```
+
+The smoke defaults are one repetition and a 120-second **per-command** timeout;
+use `--dry-run` to inspect the exact plan without subprocesses. Existing
+`--repetitions` and `--timeout` overrides are supported. Cold setup, cloning,
+dependency downloads and compilation are additional to the measured test-mode
+durations. This is a targeted local compatibility check, not a release
+benchmark or a stability/peak-performance claim. A single measured repetition cannot
+establish repeatability; the smoke summary reports `coverage_stable: null`
+until at least two successful repetitions exist. Inspect the run statuses, report validity, and test
+parity in `summary.json` rather than treating runner exit 0 as proof of
+compatibility (failed runs are recorded as results). The core/full defaults
+and required WP12/WP22 evidence remain unchanged.
 
 ## Usage
 

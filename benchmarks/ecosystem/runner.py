@@ -37,6 +37,7 @@ DEFAULT_MANIFEST = BENCH_DIR / "projects.json"
 SCHEMA_VERSION = 1
 MODES = ("baseline", "native", "hering")
 REQUIRED_IDS = ("jason", "decimal", "plug", "nimble_parsec")
+SMOKE_TARGET_ID = "jason"
 SEED_BASE = 1000
 GENERATED_DIRS = {".git", "_build", "deps", "cover", "_gleam_artifacts"}
 HEX64 = re.compile(r"^[0-9a-f]{40}$")
@@ -160,6 +161,13 @@ def load_manifest(path: Path) -> Dict[str, Any]:
 
 
 def select_targets(manifest: Dict[str, Any], profile: str) -> List[Dict[str, Any]]:
+    if profile == "smoke":
+        targets = [
+            copy.deepcopy(p) for p in manifest["projects"] if p["id"] == SMOKE_TARGET_ID
+        ]
+        if len(targets) != 1:
+            raise ManifestError(f"smoke profile requires exactly one {SMOKE_TARGET_ID} project")
+        return targets
     profiles = manifest.get("profiles", {"core": ["required"], "full": ["required", "extended"]})
     if profile not in profiles:
         raise ManifestError(f"unknown profile: {profile}")
@@ -1290,7 +1298,9 @@ def run_benchmark(
             if source_dir.exists():
                 shutil.rmtree(source_dir, ignore_errors=True)
 
-        summary = compare_mod.summarize(all_records)
+        summary = compare_mod.summarize(
+            all_records, min_stability_repetitions=2 if profile == "smoke" else 1
+        )
         summary.update(
             {
                 "profile": profile,
@@ -1328,20 +1338,22 @@ def run_benchmark(
 def cli(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
-    parser.add_argument("--profile", choices=("core", "full"), default="core")
+    parser.add_argument("--profile", choices=("smoke", "core", "full"), default="core")
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--repetitions", type=int, default=3)
-    parser.add_argument("--timeout", type=float, default=900.0)
+    parser.add_argument("--repetitions", type=int, help="default: 1 for smoke, 3 otherwise")
+    parser.add_argument("--timeout", type=float, help="per-command timeout; default: 120s for smoke, 900s otherwise")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--keep-workdir", action="store_true")
     args = parser.parse_args(argv)
+    repetitions = args.repetitions if args.repetitions is not None else (1 if args.profile == "smoke" else 3)
+    timeout = args.timeout if args.timeout is not None else (120.0 if args.profile == "smoke" else 900.0)
     try:
         return run_benchmark(
             args.manifest,
             args.profile,
             args.out,
-            args.repetitions,
-            timeout=args.timeout,
+            repetitions,
+            timeout=timeout,
             dry_run=args.dry_run,
             keep_workdir=args.keep_workdir,
         )
