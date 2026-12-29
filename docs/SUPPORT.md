@@ -1,8 +1,9 @@
 # Support matrix (WP06)
 
-Tested runtime: **Elixir 1.20.5 on Erlang/OTP 28 (erts 16.4)**, Linux.
-The proposed compatibility floor (Elixir 1.18 / OTP 27) is **not tested** in
-this environment; no claim is made for it yet.
+Tested runtimes: **Elixir 1.20.5 on Erlang/OTP 28 (erts 16.4)** and
+**Elixir 1.18.4 on Erlang/OTP 27.3.4**, Linux. The Elixir 1.18/OTP 27 floor is
+now exercised by the WP12 ecosystem benchmark core targets
+(`docs/ECOSYSTEM_BENCHMARK_RESULTS.md`) as well as the local gate commands.
 
 The matrix records what Hering instruments, what it reports as unsupported
 (fail-closed) and how strict mode behaves. Unsupported constructs are never
@@ -28,6 +29,8 @@ any unsupported entry exists and returns `{:error, {:unsupported, entries}}`.
 | `try/rescue/after` (bodies) | statement, line, nested supported decisions | values, rescued message, `after` side effects, thrown values match baseline |
 | tail recursion | function entry counts | 100000 self tail calls without stack growth |
 | guard failures | bodies of clauses remain instrumented | guard fall-through and guard errors match baseline |
+| `defprotocol` / `defimpl` (including batch `for: [TypeA, TypeB]` implementations) | function, statement, line, branch, condition in implementation bodies | protocol declaration accepted without `:no_module_defined`; implementation modules named `Protocol.Type`; quoted `defimpl` templates are not collected as modules; regression tests in `test/hering/protocol_nested_module_test.exs` |
+| relative nested `defmodule` inside a module (e.g. `Plug.Conn.NotSentError`) | function, statement, line, branch, condition | module names resolve relative to the enclosing module instead of failing with `:module_missing_after_compile`; regression tests in `test/hering/protocol_nested_module_test.exs` |
 
 ## Unsupported (reported fail-closed)
 
@@ -53,3 +56,18 @@ not inventoried. This is documented rather than hidden.
 are compile-time constructs and are intentionally not counted as executable
 statements or decisions. Generated instrumentation AST is never classified as
 a source site.
+
+## Ecosystem benchmark observations (WP12)
+
+The core ecosystem benchmark (`decimal`, `jason`, `plug`, `nimble_parsec`) on
+Elixir 1.18.4/OTP 27.3.4 and 1.20.5/OTP 28.5 confirms these unsupported
+categories empirically (guards, macro definitions, macro calls, `with`, `for`,
+`try`, `receive`, default-argument expressions), each reported as an individual
+`unsupported` entry with file/line/column/kind/reason. All four targets are
+reported with completeness `unknown` because external macro-expansion
+indicators (`use`/`import`/`require`, module hooks) remain un-inventoriable
+before expansion. The benchmark also classifies the difference between OTP
+`:cover` line hits and Hering line sites (decision-condition lines and
+compile-time macro expansion) explicitly in
+`docs/ECOSYSTEM_BENCHMARK.md`; those differences are not silently dropped or
+reported as fully covered.
