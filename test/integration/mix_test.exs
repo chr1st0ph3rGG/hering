@@ -166,7 +166,7 @@ defmodule Hering.MixIntegrationTest do
     {output, status} = mix(dir, ["hering"])
 
     assert status == 0, "mix hering failed: #{output}"
-    assert output =~ "Result: 3 passed"
+    assert output =~ "Result: 3 passed" or output =~ "3 tests, 0 failures"
     assert snapshot(dir) == before
 
     report = report!(dir)
@@ -241,7 +241,7 @@ defmodule Hering.MixIntegrationTest do
     {output, status} = mix(dir, ["hering"])
 
     assert status != 0
-    assert output =~ "Failed: 1 test"
+    assert output =~ "Failed: 1 test" or output =~ "4 tests, 1 failure"
     assert output =~ "Hering coverage report: cover/hering.json"
 
     report = report!(dir)

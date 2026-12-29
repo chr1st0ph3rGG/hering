@@ -50,6 +50,8 @@ defmodule Hering.Instrumenter do
 
   alias Hering.Site
 
+  @definition_forms [:def, :defp, :defmacro, :defmacrop, :defmodule]
+
   @type instrumented :: %{
           ast: Macro.t(),
           module: module(),
@@ -212,9 +214,10 @@ defmodule Hering.Instrumenter do
     {:error, {:length_mismatch, length(plain), length(encoded)}}
   end
 
-  defp untag({:__hering_literal__, meta, [payload]}) do
-    {:__block__, meta, [untag(payload)]}
-  end
+  # Annotated literals only carried parser metadata for span collection; the
+  # compilable form is the plain literal again (wrappers break contexts such
+  # as captures `&fun/1` and typespecs).
+  defp untag({:__hering_literal__, _meta, [payload]}), do: untag(payload)
 
   defp untag({form, meta, args}) when is_list(args) do
     {untag(form), meta, Enum.map(args, &untag/1)}
@@ -766,8 +769,7 @@ defmodule Hering.Instrumenter do
   defp statement_candidate?({:quote, _meta, _args}), do: false
   defp statement_candidate?({:@, _meta, _args}), do: false
 
-  defp statement_candidate?({form, _meta, _args})
-       when form in [:def, :defp, :defmacro, :defmacrop, :defmodule], do: false
+  defp statement_candidate?({form, _meta, _args}) when form in @definition_forms, do: false
 
   defp statement_candidate?(_other), do: true
 
