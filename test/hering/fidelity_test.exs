@@ -1,7 +1,7 @@
 defmodule Hering.FidelityTest do
   use ExUnit.Case, async: false
 
-  alias Hering.Session
+  alias Hering.{Runtime, Session}
 
   @guards_source """
   defmodule HeringFidelity.Guards do
@@ -425,6 +425,149 @@ defmodule Hering.FidelityTest do
 
       assert report["unsupported"] == []
       assert report["result"] === "yes"
+    end
+  end
+
+  describe "runtime finalization" do
+    @wp24_source """
+    defmodule HeringWP24SessionFixture do
+      def run(:stress) do
+        tasks =
+          for _ <- 1..20 do
+            Task.async(fn ->
+              for _ <- 1..1000, do: step()
+            end)
+          end
+
+        Enum.each(tasks, &Task.await(&1, 30_000))
+        :stress_done
+      end
+
+      def run(:simple), do: :simple_done
+
+      def step do
+        :ok
+      end
+    end
+    """
+
+    test "session report path marks evidence incomplete when a known writer stays alive" do
+      assert {:ok, session} = Session.start_source(@wp24_source, "test/fixtures/wp24.ex")
+      assert apply(session.module, :run, [:simple]) == :simple_done
+      parent = self()
+      ready = make_ref()
+      site = Enum.find(session.sites, &(&1["kind"] == "function"))
+
+      lingering =
+        spawn(fn ->
+          Runtime.record(session.run.token, site["id"])
+          send(parent, {:lingering_ready, self(), ready})
+
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      assert_receive {:lingering_ready, ^lingering, ^ready}, 5_000
+
+      try do
+        assert {:ok, report} = Session.finish(session, :lingering_writer)
+
+        assert report["completeness"] ==
+                 %{
+                   "line" => "incomplete",
+                   "statement" => "incomplete",
+                   "function" => "incomplete",
+                   "branch" => "incomplete",
+                   "condition" => "incomplete"
+                 }
+
+        assert Hering.Report.validate!(report) == report
+        assert {:error, {:finalization_failed, :closed}} = Session.finish(session, :second)
+      after
+        send(lingering, :stop)
+      end
+    end
+
+    test "session report path finalizes once with exact joined counts and derived line counts" do
+      assert {:ok, session} = Session.start_source(@wp24_source, "test/fixtures/wp24.ex")
+      assert apply(session.module, :run, [:stress]) == :stress_done
+
+      assert {:ok, report} = Session.finish(session, :stress_done)
+      assert report["result"] === :stress_done
+
+      function_hits =
+        Map.new(
+          Enum.filter(report["sites"], &(&1["kind"] == "function")),
+          &{&1["line"], &1["hits"]}
+        )
+
+      assert function_hits[16] == 20_000
+
+      line17 = Enum.filter(report["sites"], &(&1["kind"] == "line" and &1["line"] == 17))
+      assert [%{"hits" => 20_000}] = line17
+
+      statement_line17 =
+        Enum.filter(report["sites"], &(&1["kind"] == "statement" and &1["line"] == 17))
+
+      assert Enum.map(statement_line17, & &1["hits"]) == [20_000]
+
+      assert Hering.Report.validate!(report) == report
+
+      assert {:error, {:finalization_failed, :closed}} = Session.finish(session, :second)
+      assert :ok = Session.stop(session)
+      assert :ok = Session.stop(session)
+    end
+
+    test "session finalization fails visibly on invalidation and later runs recover" do
+      assert {:ok, session1} = Session.start_source(@wp24_source, "test/fixtures/wp24.ex")
+      assert :ok = Runtime.record(session1.run.token, "missing-site")
+
+      assert {:error, {:finalization_failed, {:incomplete, _reason}}} =
+               Session.finish(session1, :manual)
+
+      assert {:error, {:finalization_failed, :closed}} = Session.finish(session1, :again)
+
+      assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "then")
+      assert report["result"] === "yes"
+    end
+
+    test "session finalization fails visibly after registry loss in isolated BEAM and later runs recover" do
+      ebin = Application.app_dir(:hering, "ebin")
+
+      script = ~S'''
+      source = """
+      defmodule HeringWP24RegistryFixture do
+        def run(_scenario), do: :registry_loss_fixture
+      end
+      """
+
+      {:ok, session} = Hering.Session.start_source(source, "test/fixtures/wp24_registry.ex")
+      registry = Process.whereis(Hering.Runtime.Registry)
+      ref = Process.monitor(registry)
+      Process.exit(registry, :kill)
+
+      receive do
+        {:DOWN, ^ref, :process, ^registry, :killed} -> :ok
+      after
+        5000 -> raise "registry owner did not terminate"
+      end
+
+      {:error, {:finalization_failed, :registry_unavailable}} =
+        Hering.Session.finish(session, :manual)
+
+      {:ok, report} = Hering.Session.run_fixture("harness/fixtures/decisions.ex", "then")
+      "yes" = report["result"]
+      IO.puts("REGISTRY_LOSS_OK")
+      '''
+
+      {output, status} =
+        System.cmd(System.find_executable("elixir"), ["-pa", ebin, "-e", script],
+          stderr_to_stdout: true
+        )
+
+      assert status == 0, output
+      assert output =~ "REGISTRY_LOSS_OK"
     end
   end
 end

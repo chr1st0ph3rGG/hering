@@ -247,4 +247,128 @@ defmodule Hering.MixIntegrationTest do
     report = report!(dir)
     assert Enum.any?(report["sites"], &(&1["kind"] == "function" and &1["hits"] > 0))
   end
+
+  describe "MixAdapter finalization" do
+    @wp24_source """
+    defmodule HeringWP24AdapterFixture do
+      def run(:stress) do
+        tasks =
+          for _ <- 1..20 do
+            Task.async(fn ->
+              for _ <- 1..1000, do: step()
+            end)
+          end
+
+        Enum.each(tasks, &Task.await(&1, 30_000))
+        :stress_done
+      end
+
+      def run(:simple), do: :simple_done
+
+      def step do
+        :ok
+      end
+    end
+    """
+
+    defp adapter_state(token, source) do
+      file = "test/fixtures/wp24_adapter.ex"
+      {:ok, instrumented} = Hering.Instrumenter.instrument(source, file, token)
+
+      compiled =
+        instrumented.ast
+        |> Hering.Instrumenter.to_compilable()
+        |> Code.compile_quoted(file)
+
+      modules = Enum.map(compiled, fn {module, _binary} -> module end)
+      on_exit(fn -> Enum.each(modules, &cleanup_module/1) end)
+
+      ids =
+        instrumented.sites
+        |> Enum.reject(&(&1["kind"] == "line"))
+        |> Enum.map(& &1["id"])
+
+      {:ok, run} = Hering.Runtime.start(ids, token: token)
+
+      state = %{
+        run: run,
+        modules: modules,
+        sites: instrumented.sites,
+        unsupported: instrumented.unsupported,
+        files: [Hering.Report.file(file, source)],
+        excluded: []
+      }
+
+      {state, modules}
+    end
+
+    defp cleanup_module(module) do
+      _ = :code.purge(module)
+      _ = :code.delete(module)
+      _ = :code.purge(module)
+      :ok
+    end
+
+    defp out_dir(name) do
+      dir =
+        Path.join(System.tmp_dir!(), "hering_wp24_#{name}_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      dir
+    end
+
+    test "finish_project finalizes once with exact joined counts and rejects a second finalization" do
+      token = "wp24-adapter-#{System.unique_integer([:positive])}"
+      {state, [module]} = adapter_state(token, @wp24_source)
+      out = out_dir("once")
+
+      assert apply(module, :run, [:stress]) == :stress_done
+
+      assert {:ok, report, path} =
+               Hering.MixAdapter.finish_project(state, output: out, announce: false)
+
+      assert path == Path.join(out, "hering.json")
+      assert Hering.Report.validate!(report) == report
+
+      function_hits =
+        Map.new(
+          Enum.filter(report["sites"], &(&1["kind"] == "function")),
+          &{&1["line"], &1["hits"]}
+        )
+
+      assert function_hits[16] == 20_000
+
+      assert Enum.map(
+               Enum.filter(report["sites"], &(&1["kind"] == "line" and &1["line"] == 17)),
+               & &1["hits"]
+             ) == [20_000]
+
+      assert Enum.map(
+               Enum.filter(report["sites"], &(&1["kind"] == "statement" and &1["line"] == 17)),
+               & &1["hits"]
+             ) == [20_000]
+
+      assert path |> File.read!() |> JSON.decode!() == report
+      refute :code.is_loaded(module)
+
+      assert_raise Mix.Error, ~r/finaliz/i, fn ->
+        Hering.MixAdapter.finish_project(state, output: out, announce: false)
+      end
+    end
+
+    test "finish_project refuses to publish on invalidated evidence" do
+      token = "wp24-adapter-invalid-#{System.unique_integer([:positive])}"
+      {state, [module]} = adapter_state(token, @wp24_source)
+      out = out_dir("invalid")
+      assert apply(module, :run, [:simple]) == :simple_done
+      assert :ok = Hering.Runtime.record(token, "missing-site")
+
+      assert_raise Mix.Error, ~r/finaliz/i, fn ->
+        Hering.MixAdapter.finish_project(state, output: out, announce: false)
+      end
+
+      refute File.exists?(Path.join(out, "hering.json"))
+    end
+  end
 end

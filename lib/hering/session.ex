@@ -105,31 +105,39 @@ defmodule Hering.Session do
   end
 
   @doc """
-  Builds the canonical report from the session's snapshot and `result`, then
-  stops the runtime and purges the compiled module.
+  Finalizes the session's runtime once, builds the canonical report from the
+  finalized counts and `result`, then purges the compiled module. Failed
+  finalization (invalidated, stopped, closed or registry-lost runs) returns an
+  error and never builds a report from a diagnostic snapshot.
   """
   @spec finish(t(), term()) :: {:ok, map()} | {:error, term()}
   def finish(session, result) do
     try do
-      snapshot = Runtime.snapshot(session.run)
-      line_hits = derive_line_hits(session.sites, snapshot)
+      case Runtime.finalize(session.run) do
+        {:ok, snapshot, meta} ->
+          line_hits = derive_line_hits(session.sites, snapshot)
 
-      sites =
-        Enum.map(session.sites, fn site ->
-          hits =
-            case site["kind"] do
-              "line" -> Map.get(line_hits, site["id"], 0)
-              _ -> Map.get(snapshot, site["id"], 0)
-            end
+          sites =
+            Enum.map(session.sites, fn site ->
+              hits =
+                case site["kind"] do
+                  "line" -> Map.get(line_hits, site["id"], 0)
+                  _ -> Map.get(snapshot, site["id"], 0)
+                end
 
-          Map.put(site, "hits", hits)
-        end)
+              Map.put(site, "hits", hits)
+            end)
 
-      report =
-        Report.build([session.file_entry], sites, session.unsupported, [])
-        |> Map.put("result", result)
+          report =
+            Report.build([session.file_entry], sites, session.unsupported, [])
+            |> Map.put("result", result)
+            |> mark_quiescence_incomplete(meta)
 
-      {:ok, report}
+          {:ok, report}
+
+        {:error, reason} ->
+          {:error, {:finalization_failed, reason}}
+      end
     rescue
       exception in ArgumentError -> {:error, {:report_error, Exception.message(exception)}}
     after
@@ -172,9 +180,22 @@ defmodule Hering.Session do
     end
   end
 
-  # Line sites are derived from statement sites on the same line: a line is
-  # covered when any statement on it executed; the count is the sum of the
-  # statement hits on that line.
+  defp mark_quiescence_incomplete(report, %{active_writers: []}), do: report
+
+  defp mark_quiescence_incomplete(report, %{active_writers: pids}) do
+    IO.puts(
+      :stderr,
+      "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
+    )
+
+    completeness =
+      Map.new(~w(line statement function branch condition), fn metric ->
+        {metric, "incomplete"}
+      end)
+
+    Map.put(report, "completeness", completeness)
+  end
+
   defp derive_line_hits(sites, snapshot) do
     sums =
       sites

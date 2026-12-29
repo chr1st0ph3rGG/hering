@@ -132,9 +132,9 @@ defmodule Hering.MixAdapter do
   end
 
   @doc """
-  Builds the canonical report, writes it to `<output>/hering.json` and
-  restores the original module state by purging instrumented modules and
-  stopping the runtime.
+  Finalizes the runtime once, builds the canonical report, writes it to
+  `<output>/hering.json` and restores the original module state by purging
+  instrumented modules. Failed finalization raises and never writes a report.
 
   Options:
 
@@ -144,35 +144,43 @@ defmodule Hering.MixAdapter do
   @spec finish_project(map(), keyword()) :: {:ok, map(), String.t()}
   def finish_project(state, opts \\ []) when is_map(state) and is_list(opts) do
     try do
-      snapshot = Runtime.snapshot(state.run)
-      line_hits = derive_line_hits(state.sites, snapshot)
+      case Runtime.finalize(state.run) do
+        {:ok, snapshot, meta} ->
+          line_hits = derive_line_hits(state.sites, snapshot)
 
-      sites =
-        Enum.map(state.sites, fn site ->
-          hits =
-            case site["kind"] do
-              "line" -> Map.get(line_hits, site["id"], 0)
-              _ -> Map.get(snapshot, site["id"], 0)
-            end
+          sites =
+            Enum.map(state.sites, fn site ->
+              hits =
+                case site["kind"] do
+                  "line" -> Map.get(line_hits, site["id"], 0)
+                  _ -> Map.get(snapshot, site["id"], 0)
+                end
 
-          Map.put(site, "hits", hits)
-        end)
+              Map.put(site, "hits", hits)
+            end)
 
-      report = Report.build(state.files, sites, state.unsupported, Map.get(state, :excluded, []))
-      output = Keyword.get(opts, :output, "cover")
-      File.mkdir_p!(output)
-      path = Path.join(output, "hering.json")
+          report =
+            Report.build(state.files, sites, state.unsupported, Map.get(state, :excluded, []))
+            |> mark_quiescence_incomplete(meta)
 
-      case Report.write(report, path) do
-        :ok ->
-          if Keyword.get(opts, :announce, true) do
-            Mix.shell().info("Hering coverage report: #{Path.relative_to_cwd(path)}")
+          output = Keyword.get(opts, :output, "cover")
+          File.mkdir_p!(output)
+          path = Path.join(output, "hering.json")
+
+          case Report.write(report, path) do
+            :ok ->
+              if Keyword.get(opts, :announce, true) do
+                Mix.shell().info("Hering coverage report: #{Path.relative_to_cwd(path)}")
+              end
+
+              {:ok, report, path}
+
+            {:error, reason} ->
+              Mix.raise("could not write Hering report to #{path}: #{inspect(reason)}")
           end
 
-          {:ok, report, path}
-
         {:error, reason} ->
-          Mix.raise("could not write Hering report to #{path}: #{inspect(reason)}")
+          Mix.raise("Hering runtime finalization failed: #{inspect(reason)}")
       end
     after
       stop_state(state)
@@ -600,6 +608,22 @@ defmodule Hering.MixAdapter do
   defp soft_purge(module) do
     _ = :code.soft_purge(module)
     :ok
+  end
+
+  defp mark_quiescence_incomplete(report, %{active_writers: []}), do: report
+
+  defp mark_quiescence_incomplete(report, %{active_writers: pids}) do
+    IO.puts(
+      :stderr,
+      "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
+    )
+
+    completeness =
+      Map.new(~w(line statement function branch condition), fn metric ->
+        {metric, "incomplete"}
+      end)
+
+    Map.put(report, "completeness", completeness)
   end
 
   # Line sites are derived from statement sites on the same line; the count is

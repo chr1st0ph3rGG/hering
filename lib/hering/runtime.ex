@@ -32,6 +32,9 @@ defmodule Hering.Runtime do
 
   @registry_table :hering_runtime_registry
   @invalid_marker :"$hering_invalid"
+  @writer_count_key :"$hering_writers_active"
+  @closing_key :"$hering_closing"
+  @writer_key :"$hering_writer"
 
   @enforce_keys [:token, :table]
   defstruct [:token, :table]
@@ -84,14 +87,14 @@ defmodule Hering.Runtime do
 
   def hit(%__MODULE__{token: token, table: table}, id) do
     ensure_handle_active!(token, table)
-    do_hit(table, id)
+    admitted_hit!(table, id)
   end
 
   def hit(token, id) when is_binary(token) do
     case lookup_table(token) do
       {:ok, table} ->
         ensure_table_not_invalidated!(table)
-        do_hit(table, id)
+        admitted_hit!(table, id)
 
       :error ->
         raise ArgumentError, "unknown or stopped Hering runtime token"
@@ -148,11 +151,34 @@ defmodule Hering.Runtime do
   After all known writers have joined, `{:ok, counts}` includes every admitted
   hit. Concurrent or repeated finalization returns `{:error, :closed}` for
   losers. If an unexpected counter error was recorded, returns
-  `{:error, {:incomplete, reason}}`.
+  `{:error, {:incomplete, reason}}`. Still-alive known writer processes make
+  the strict close fail closed with `{:error, {:incomplete, {:active_writers,
+  pids}}}`; report paths that need to retain the counts use `finalize/1` and
+  record the missing quiescence as incomplete evidence.
   """
   @spec close(t()) :: {:ok, map()} | {:error, term()}
   def close(%__MODULE__{token: token, table: table}) do
     Registry.close(token, table)
+  end
+
+  @doc """
+  One-time evidence finalization that returns finalized counts together with
+  quiescence metadata (`%{active_writers: [pid]}`).
+
+  The returned counts include every hit admitted before the finalization
+  boundary. Alive known writer processes reported in `active_writers` may
+  still attempt late writes; those are ignored (never raise in user code) and
+  callers must not claim complete evidence for the affected run.
+  """
+  @spec finalize(t()) :: {:ok, map(), %{active_writers: [pid()]}} | {:error, term()}
+  def finalize(%__MODULE__{token: token, table: table}) do
+    case Registry.finalize(token, table) do
+      {:ok, counts, active_writers} ->
+        {:ok, counts, %{active_writers: active_writers}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc """
@@ -177,6 +203,60 @@ defmodule Hering.Runtime do
     end
   end
 
+  defp admitted_hit!(table, id) do
+    case admit_writer(table) do
+      :ok ->
+        try do
+          track_writer(table)
+          do_hit(table, id)
+        after
+          release_writer(table)
+        end
+
+      :rejected ->
+        raise ArgumentError, "Hering runtime is stopped or closed"
+    end
+  end
+
+  defp admit_writer(table) do
+    try do
+      :ets.update_counter(table, @writer_count_key, {2, 1}, {@writer_count_key, 0})
+
+      case :ets.lookup(table, @closing_key) do
+        [] ->
+          :ok
+
+        _closing ->
+          release_writer(table)
+          :rejected
+      end
+    rescue
+      ArgumentError -> :rejected
+    end
+  end
+
+  defp release_writer(table) do
+    :ets.update_counter(table, @writer_count_key, {2, -1})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp track_writer(table) do
+    pd_key = {__MODULE__, :tracked_writer, table}
+
+    unless Process.get(pd_key) do
+      try do
+        :ets.insert_new(table, {{@writer_key, self()}, true})
+        Process.put(pd_key, true)
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
+    :ok
+  end
+
   defp do_hit(table, id) when is_binary(id) do
     try do
       :ets.update_counter(table, id, {2, 1})
@@ -196,11 +276,23 @@ defmodule Hering.Runtime do
   end
 
   defp record_on_table(table, id) do
-    try do
-      :ets.update_counter(table, id, {2, 1})
-      :ok
-    rescue
-      ArgumentError -> mark_table_invalid(table, :unexpected_counter_error)
+    case admit_writer(table) do
+      :ok ->
+        try do
+          track_writer(table)
+
+          try do
+            :ets.update_counter(table, id, {2, 1})
+            :ok
+          rescue
+            ArgumentError -> mark_table_invalid(table, :unexpected_counter_error)
+          end
+        after
+          release_writer(table)
+        end
+
+      :rejected ->
+        :ok
     end
   end
 

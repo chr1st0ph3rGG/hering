@@ -236,6 +236,26 @@ cannot be disproved by validating JSON alone.
    they do not provide VM-level isolation for concurrent same-module runs and
    are not equivalent to standalone worker mode.
 
+   Runtime finalization: `Hering.Runtime.close/1` is the authoritative one-time
+   finalization operation; `snapshot/1` is diagnostic only. `Session.finish/2`
+   (`{:error, {:finalization_failed, reason}}`) and
+   `MixAdapter.finish_project/2` (`Mix.Error`) consume finalized counts exactly
+   once and never build or write a report from a failed close (invalidated,
+   stopped, closed or registry-lost run). The admission boundary is finalized
+   when close marks the run closing: records already in flight are waited for
+   and included, records arriving after the boundary are ignored and never
+   raise in user code. A known writer process that is still alive at close
+   (other than the finalizing caller and the registry owner) makes strict
+   `Runtime.close/1` fail closed with `{:error, {:incomplete, {:active_writers,
+   pids}}}`; the two report paths call `Runtime.finalize/1` instead so counts
+   remain available but every metric is marked `"incomplete"` with a stderr
+   reason (`active writer process(es) may still record hits after
+   finalization`) and strict gates reject the report. Spawned/linked/monitored
+   child tasks that are part of the measured run should be joined before
+   finalization. Mix test or fixture completion alone does not prove arbitrary
+   application processes (for example supervised application servers) have
+   stopped, and hits from processes that outlive the boundary are not admitted.
+
 ## Seeded mutant checks
 
 Two failure classes are seeded as mutants of otherwise valid reports and must
