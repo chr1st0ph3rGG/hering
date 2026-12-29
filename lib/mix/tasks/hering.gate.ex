@@ -1,0 +1,138 @@
+defmodule Mix.Tasks.Hering.Gate do
+  @shortdoc "Evaluates a Hering report against coverage thresholds"
+  @moduledoc """
+  Evaluates a canonical Hering JSON report against a gate policy.
+
+      mix hering.gate --report FILE [options]
+
+  Options:
+
+    * `--min-line`, `--min-statement`, `--min-function`, `--min-branch`,
+      `--min-condition` - minimum percent per metric (decimal strings; default
+      `95` for every metric)
+    * `--allow-zero` - allow required metrics with a zero denominator
+    * `--no-strict-unsupported` - do not fail on unsupported entries for
+      metrics that are not required
+    * `--json PATH` - write the machine-readable gate result
+
+  Exit codes: `0` gate passed, `3` gate failed, other non-zero for usage and
+  infrastructure errors.
+  """
+
+  use Mix.Task
+
+  @threshold_options [
+    min_line: "line",
+    min_statement: "statement",
+    min_function: "function",
+    min_branch: "branch",
+    min_condition: "condition"
+  ]
+
+  @impl Mix.Task
+  def run(args) do
+    {opts, rest, invalid} =
+      OptionParser.parse(args,
+        strict: [
+          report: :string,
+          json: :string,
+          allow_zero: :boolean,
+          no_strict_unsupported: :boolean,
+          min_line: :string,
+          min_statement: :string,
+          min_function: :string,
+          min_branch: :string,
+          min_condition: :string
+        ]
+      )
+
+    report_path = opts[:report]
+
+    if invalid != [] or rest != [] or not is_binary(report_path) do
+      Mix.raise(
+        "usage: mix hering.gate --report FILE [--min-line PCT ...] [--allow-zero] [--json PATH]"
+      )
+    end
+
+    report = read_report!(report_path)
+
+    thresholds =
+      Map.new(@threshold_options, fn {option, metric} ->
+        {metric, Keyword.get(opts, option, "95")}
+      end)
+
+    policy = %{
+      thresholds: thresholds,
+      required: Map.keys(thresholds),
+      strict_unsupported: not Keyword.get(opts, :no_strict_unsupported, false),
+      allow_zero_denominator: Keyword.get(opts, :allow_zero, false)
+    }
+
+    outcome =
+      try do
+        Hering.Gate.evaluate(report, policy)
+      rescue
+        exception in ArgumentError ->
+          Mix.raise("hering.gate: #{Exception.message(exception)}")
+      end
+
+    case outcome do
+      {:ok, result} ->
+        write_result(opts[:json], result)
+        print_result(result)
+        :ok
+
+      {:error, result} ->
+        write_result(opts[:json], result)
+        print_result(result)
+        exit({:shutdown, 3})
+    end
+  end
+
+  defp read_report!(path) do
+    body =
+      case File.read(path) do
+        {:ok, body} -> body
+        {:error, reason} -> Mix.raise("could not read report #{path}: #{inspect(reason)}")
+      end
+
+    try do
+      JSON.decode!(body)
+    rescue
+      exception -> Mix.raise("invalid report JSON in #{path}: #{Exception.message(exception)}")
+    end
+  end
+
+  defp write_result(nil, _result), do: :ok
+
+  defp write_result(path, result) do
+    case File.write(path, JSON.encode!(result) <> "\n") do
+      :ok -> :ok
+      {:error, reason} -> Mix.raise("could not write gate result #{path}: #{inspect(reason)}")
+    end
+  end
+
+  defp print_result(result) do
+    status = if result["passed"], do: "PASSED", else: "FAILED"
+    Mix.shell().info("Hering gate #{status}")
+
+    result["metrics"]
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.each(fn {metric, entry} ->
+      threshold = if entry["threshold"], do: " >= #{entry["threshold"]}%", else: ""
+      percent = format_percent(entry["percent"])
+      mark = if entry["passed"], do: "ok", else: "FAIL"
+
+      Mix.shell().info(
+        "  #{metric}: #{entry["covered"]}/#{entry["total"]} (#{percent}%)#{threshold} #{mark}"
+      )
+    end)
+
+    Enum.each(result["failures"], fn failure ->
+      Mix.shell().error("  failure: #{failure["metric"]} #{failure["reason"]}")
+    end)
+  end
+
+  defp format_percent(nil), do: "n/a"
+  defp format_percent(percent), do: :erlang.float_to_binary(percent / 1, decimals: 2)
+end

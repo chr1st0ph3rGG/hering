@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.18"
+            otp: "27"
+          - elixir: "1.20"
+            otp: "28"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Format
+        run: mix format --check-formatted
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Tests
+        run: mix test
+
+      - name: Oracle self-test
+        run: python3 harness/check.py --self-test
+
+      - name: Oracle acceptance
+        run: python3 harness/check.py --verify
+
+      - name: Hering self-coverage report
+        run: mix hering
+
+      - name: Upload Hering report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hering-report-${{ matrix.elixir }}-${{ matrix.otp }}
+          path: cover/hering.json
+          if-no-files-found: ignore

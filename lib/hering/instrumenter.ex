@@ -212,9 +212,10 @@ defmodule Hering.Instrumenter do
     {:error, {:length_mismatch, length(plain), length(encoded)}}
   end
 
-  defp untag({:__hering_literal__, meta, [payload]}) do
-    {:__block__, meta, [untag(payload)]}
-  end
+  # Annotated literals only carried parser metadata for span collection; the
+  # compilable form is the plain literal again (wrappers break contexts such
+  # as captures `&fun/1` and typespecs).
+  defp untag({:__hering_literal__, _meta, [payload]}), do: untag(payload)
 
   defp untag({form, meta, args}) when is_list(args) do
     {untag(form), meta, Enum.map(args, &untag/1)}

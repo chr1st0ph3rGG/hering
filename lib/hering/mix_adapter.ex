@@ -50,7 +50,7 @@ defmodule Hering.MixAdapter do
 
       with {:ok, sources} <- collect_sources(config),
            token = Runtime.new_token(),
-           {:ok, instrumented} <- instrument_sources(sources, token) do
+           {:ok, instrumented, excluded} <- instrument_sources(sources, token) do
         ids =
           instrumented
           |> Enum.flat_map(& &1.sites)
@@ -67,7 +67,8 @@ defmodule Hering.MixAdapter do
                    modules: loaded,
                    sites: Enum.flat_map(instrumented, & &1.sites),
                    unsupported: Enum.flat_map(instrumented, & &1.unsupported),
-                   files: Enum.map(sources, & &1.file_entry)
+                   files: Enum.map(sources, & &1.file_entry),
+                   excluded: excluded
                  }}
 
               {:error, reason} ->
@@ -103,7 +104,7 @@ defmodule Hering.MixAdapter do
           Map.put(site, "hits", hits)
         end)
 
-      report = Report.build(state.files, sites, state.unsupported, [])
+      report = Report.build(state.files, sites, state.unsupported, Map.get(state, :excluded, []))
       output = Keyword.get(opts, :output, "cover")
       File.mkdir_p!(output)
       path = Path.join(output, "hering.json")
@@ -172,23 +173,42 @@ defmodule Hering.MixAdapter do
 
   defp instrument_sources(sources, token) do
     sources
-    |> Enum.reduce_while({:ok, []}, fn source, {:ok, acc} ->
+    |> Enum.reduce_while({:ok, {[], []}}, fn source, {:ok, {instrumented_acc, excluded_acc}} ->
       case Instrumenter.instrument(source.source, source.rel, token) do
         {:ok, instrumented} ->
-          instrumented =
-            instrumented
-            |> Map.put(:abs, source.abs)
-            |> Map.put(:rel, source.rel)
+          if Hering.Runtime in instrumented.modules do
+            # Instrumenting the hit-counter runtime itself would make its
+            # hit primitive call itself; the runtime file is excluded
+            # explicitly and never instrumented.
+            excluded = %{
+              "file" => source.rel,
+              "line" => 1,
+              "column" => 1,
+              "kind" => "line",
+              "reason" =>
+                "Hering.Runtime is the hit counter runtime; instrumenting it would recurse"
+            }
 
-          {:cont, {:ok, [instrumented | acc]}}
+            {:cont, {:ok, {instrumented_acc, [excluded | excluded_acc]}}}
+          else
+            instrumented =
+              instrumented
+              |> Map.put(:abs, source.abs)
+              |> Map.put(:rel, source.rel)
+
+            {:cont, {:ok, {[instrumented | instrumented_acc], excluded_acc}}}
+          end
 
         {:error, reason} ->
           {:halt, {:error, {:instrument_failed, source.rel, reason}}}
       end
     end)
     |> case do
-      {:ok, instrumented} -> {:ok, Enum.reverse(instrumented)}
-      error -> error
+      {:ok, {instrumented, excluded}} ->
+        {:ok, Enum.reverse(instrumented), Enum.reverse(excluded)}
+
+      error ->
+        error
     end
   end
 
@@ -196,16 +216,25 @@ defmodule Hering.MixAdapter do
 
   defp load_instrumented(instrumented) do
     expected = instrumented |> Enum.flat_map(& &1.modules) |> Enum.uniq()
-    Enum.each(expected, &purge_module/1)
+    # Soft-purge stale old versions only. Never hard-purge: when Hering
+    # instruments itself, the MixAdapter/Instrumenter modules are executing
+    # while their instrumented replacements are loaded, and a hard purge
+    # would kill this process.
+    Enum.each(expected, &soft_purge/1)
     previous = Code.compiler_options()
     Code.compiler_options(ignore_module_conflict: true)
 
     try do
       do_load(instrumented, [])
     after
-      Code.compiler_options(
-        ignore_module_conflict: Map.get(previous, :ignore_module_conflict, false)
-      )
+      previous_value =
+        cond do
+          is_map(previous) -> Map.get(previous, :ignore_module_conflict, false)
+          is_list(previous) -> Keyword.get(previous, :ignore_module_conflict, false)
+          true -> false
+        end
+
+      Code.compiler_options(ignore_module_conflict: previous_value)
     end
   end
 
@@ -233,27 +262,27 @@ defmodule Hering.MixAdapter do
     end
   end
 
+  # Restore modules first, then stop the runtime as the very last expression:
+  # when Hering instruments itself, this module's own instrumentation records
+  # hits through `state.run`, so no instrumented statement may follow the stop.
   defp stop_state(state) do
-    try do
-      Runtime.stop(state.run)
-    rescue
-      _ -> :ok
-    end
-
     cleanup_loaded(state.modules)
-    :ok
+    Runtime.stop(state.run)
   end
 
   defp cleanup_loaded(modules) do
     modules
     |> Enum.uniq()
-    |> Enum.each(&purge_module/1)
+    |> Enum.each(fn module ->
+      _ = :code.soft_purge(module)
+      _ = :code.delete(module)
+      _ = :code.soft_purge(module)
+      :ok
+    end)
   end
 
-  defp purge_module(module) do
-    _ = :code.purge(module)
-    _ = :code.delete(module)
-    _ = :code.purge(module)
+  defp soft_purge(module) do
+    _ = :code.soft_purge(module)
     :ok
   end
 
