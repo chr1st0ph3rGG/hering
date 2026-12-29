@@ -147,19 +147,6 @@ defmodule Hering.MixAdapter do
     try do
       case Runtime.finalize(state.run) do
         {:ok, snapshot, meta} ->
-          line_hits = derive_line_hits(state.sites, snapshot)
-
-          sites =
-            Enum.map(state.sites, fn site ->
-              hits =
-                case site["kind"] do
-                  "line" -> Map.get(line_hits, site["id"], 0)
-                  _ -> Map.get(snapshot, site["id"], 0)
-                end
-
-              Map.put(site, "hits", hits)
-            end)
-
           completeness = Map.get(state, :completeness, default_adapter_completeness())
 
           scope =
@@ -169,15 +156,16 @@ defmodule Hering.MixAdapter do
             })
 
           report =
-            Report.build(
+            Report.finalize(
               state.files,
-              sites,
+              state.sites,
               state.unsupported,
               Map.get(state, :excluded, []),
-              completeness
+              completeness,
+              snapshot,
+              provenance: scope,
+              active_writers: meta.active_writers
             )
-            |> Report.put_provenance(scope)
-            |> mark_quiescence_incomplete(meta)
 
           output = Keyword.get(opts, :output, "cover")
           File.mkdir_p!(output)
@@ -676,40 +664,6 @@ defmodule Hering.MixAdapter do
   defp soft_purge(module) do
     _ = :code.soft_purge(module)
     :ok
-  end
-
-  defp mark_quiescence_incomplete(report, %{active_writers: []}), do: report
-
-  defp mark_quiescence_incomplete(report, %{active_writers: pids}) do
-    IO.puts(
-      :stderr,
-      "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
-    )
-
-    completeness =
-      Map.new(~w(line statement function branch condition), fn metric ->
-        {metric, "incomplete"}
-      end)
-
-    Map.put(report, "completeness", completeness)
-  end
-
-  # Line sites are derived from statement sites on the same line; the count is
-  # the sum of statement hits on that line (same rule as Hering.Session).
-  defp derive_line_hits(sites, snapshot) do
-    sums =
-      sites
-      |> Enum.filter(&(&1["kind"] == "statement"))
-      |> Enum.reduce(%{}, fn statement, acc ->
-        hits = Map.get(snapshot, statement["id"], 0)
-        Map.update(acc, {statement["file"], statement["line"]}, hits, &(&1 + hits))
-      end)
-
-    sites
-    |> Enum.filter(&(&1["kind"] == "line"))
-    |> Map.new(fn line_site ->
-      {line_site["id"], Map.get(sums, {line_site["file"], line_site["line"]}, 0)}
-    end)
   end
 
   defp format_error({:instrument_failed, rel, reason}) do

@@ -117,33 +117,21 @@ defmodule Hering.Session do
     try do
       case Runtime.finalize(session.run) do
         {:ok, snapshot, meta} ->
-          line_hits = derive_line_hits(session.sites, snapshot)
-
-          sites =
-            Enum.map(session.sites, fn site ->
-              hits =
-                case site["kind"] do
-                  "line" -> Map.get(line_hits, site["id"], 0)
-                  _ -> Map.get(snapshot, site["id"], 0)
-                end
-
-              Map.put(site, "hits", hits)
-            end)
-
           report =
-            Report.build(
+            Report.finalize(
               [session.file_entry],
-              sites,
+              session.sites,
               session.unsupported,
               [],
-              session.completeness
+              session.completeness,
+              snapshot,
+              provenance: %{
+                "mode" => "files",
+                "files" => [session.file_entry["path"]]
+              },
+              result: result,
+              active_writers: meta.active_writers
             )
-            |> Report.put_provenance(%{
-              "mode" => "files",
-              "files" => [session.file_entry["path"]]
-            })
-            |> Map.put("result", result)
-            |> mark_quiescence_incomplete(meta)
 
           {:ok, report}
 
@@ -190,38 +178,6 @@ defmodule Hering.Session do
       {:error, reason} ->
         {:error, reason}
     end
-  end
-
-  defp mark_quiescence_incomplete(report, %{active_writers: []}), do: report
-
-  defp mark_quiescence_incomplete(report, %{active_writers: pids}) do
-    IO.puts(
-      :stderr,
-      "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
-    )
-
-    completeness =
-      Map.new(~w(line statement function branch condition), fn metric ->
-        {metric, "incomplete"}
-      end)
-
-    Map.put(report, "completeness", completeness)
-  end
-
-  defp derive_line_hits(sites, snapshot) do
-    sums =
-      sites
-      |> Enum.filter(&(&1["kind"] == "statement"))
-      |> Enum.reduce(%{}, fn statement, acc ->
-        hits = Map.get(snapshot, statement["id"], 0)
-        Map.update(acc, {statement["file"], statement["line"]}, hits, &(&1 + hits))
-      end)
-
-    sites
-    |> Enum.filter(&(&1["kind"] == "line"))
-    |> Map.new(fn line_site ->
-      {line_site["id"], Map.get(sums, {line_site["file"], line_site["line"]}, 0)}
-    end)
   end
 
   defp read_file(abs) do

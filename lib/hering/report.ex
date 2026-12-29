@@ -181,6 +181,105 @@ defmodule Hering.Report do
   end
 
   @doc """
+  Derives canonical line hit counts from statement hits in `snapshot`.
+  A line site's count is the sum of all statement sites on the same file/line.
+  """
+  @spec derive_line_hits([map()], %{String.t() => non_neg_integer()}) :: %{
+          String.t() => non_neg_integer()
+        }
+  def derive_line_hits(sites, snapshot) when is_list(sites) and is_map(snapshot) do
+    sums =
+      sites
+      |> Enum.filter(&(&1["kind"] == "statement"))
+      |> Enum.reduce(%{}, fn statement, acc ->
+        hits = Map.get(snapshot, statement["id"], 0)
+        Map.update(acc, {statement["file"], statement["line"]}, hits, &(&1 + hits))
+      end)
+
+    sites
+    |> Enum.filter(&(&1["kind"] == "line"))
+    |> Map.new(fn line_site ->
+      {line_site["id"], Map.get(sums, {line_site["file"], line_site["line"]}, 0)}
+    end)
+  end
+
+  @doc """
+  Shared report finalizer for fixture sessions and worker/adapter runs.
+
+  Applies finalized `snapshot` counts to all sites (deriving line sites from
+  statement hits), builds the canonical report, attaches optional provenance,
+  preserves an optional `result`, and marks all metrics `incomplete` with the
+  quiescence stderr notice when `active_writers` is non-empty.
+  """
+  @spec finalize(
+          [map()],
+          [map()],
+          [map()],
+          [map()],
+          map(),
+          %{String.t() => non_neg_integer()},
+          keyword()
+        ) :: report()
+  def finalize(files, sites, unsupported, excluded, completeness, snapshot, opts \\ [])
+      when is_list(files) and is_list(sites) and is_list(unsupported) and is_list(excluded) and
+             is_map(completeness) and is_map(snapshot) and is_list(opts) do
+    unless Keyword.keyword?(opts) do
+      raise ArgumentError, "Report.finalize options must be a keyword list"
+    end
+
+    unknown = Keyword.keys(opts) -- [:provenance, :result, :active_writers]
+
+    if unknown != [] do
+      raise ArgumentError, "unknown Report.finalize options: #{inspect(unknown)}"
+    end
+
+    line_hits = derive_line_hits(sites, snapshot)
+
+    finalized_sites =
+      Enum.map(sites, fn site ->
+        hits =
+          case site["kind"] do
+            "line" -> Map.get(line_hits, site["id"], 0)
+            _ -> Map.get(snapshot, site["id"], 0)
+          end
+
+        Map.put(site, "hits", hits)
+      end)
+
+    report = build(files, finalized_sites, unsupported, excluded, completeness)
+
+    report =
+      case Keyword.fetch(opts, :provenance) do
+        {:ok, scope} -> put_provenance(report, scope)
+        :error -> report
+      end
+
+    report =
+      case Keyword.fetch(opts, :result) do
+        {:ok, result} -> Map.put(report, "result", result)
+        :error -> report
+      end
+
+    mark_active_writers(report, Keyword.get(opts, :active_writers, []))
+  end
+
+  defp mark_active_writers(report, []), do: report
+
+  defp mark_active_writers(report, pids) when is_list(pids) do
+    IO.puts(
+      :stderr,
+      "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
+    )
+
+    completeness =
+      Map.new(~w(line statement function branch condition), fn metric ->
+        {metric, "incomplete"}
+      end)
+
+    Map.put(report, "completeness", completeness)
+  end
+
+  @doc """
   Builds a canonical file entry with a relative path and SHA256 of the
   original source bytes.
   """

@@ -86,26 +86,37 @@ defmodule Hering.Merge do
       true ->
         with :ok <- validate_completeness(report),
              :ok <- validate_inventory(report) do
-          validate_provenance(report)
+          validate_canonical_metadata(report)
         end
     end
   end
 
-  defp validate_provenance(report) do
-    case Map.fetch(report, "provenance") do
-      :error ->
-        :ok
+  # Reuse the canonical Report validator for metadata (files, sites,
+  # unsupported/excluded locations, completeness consistency and provenance)
+  # without letting a shard's derived summary block aggregation: merge ignores
+  # shard summaries and recomputes them from summed sites.
+  defp validate_canonical_metadata(report) do
+    try do
+      synthetic =
+        Report.build(
+          report["files"],
+          report["sites"],
+          Map.get(report, "unsupported", []),
+          Map.get(report, "excluded", []),
+          report["completeness"]
+        )
 
-      {:ok, provenance} ->
-        try do
-          synthetic = Report.build(report["files"], [], [], [], report["completeness"])
-          canonical = Map.put(synthetic, "provenance", provenance)
-          _canonical = Report.validate!(canonical)
-          :ok
-        rescue
-          exception in ArgumentError ->
-            {:error, {:invalid_provenance, Exception.message(exception)}}
+      canonical =
+        case Map.fetch(report, "provenance") do
+          {:ok, provenance} -> Map.put(synthetic, "provenance", provenance)
+          :error -> synthetic
         end
+
+      _validated = Report.validate!(canonical)
+      :ok
+    rescue
+      exception in ArgumentError ->
+        {:error, {:invalid_report, Exception.message(exception)}}
     end
   end
 

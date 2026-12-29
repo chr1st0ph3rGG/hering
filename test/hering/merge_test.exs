@@ -265,6 +265,41 @@ defmodule Hering.MergeTest do
     }
   end
 
+  test "canonical validation rejects malformed metadata and valid shard aggregation stays order independent" do
+    scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+    unsupported = [location("condition", "guard")]
+
+    shard1 =
+      report(base_sites(1, 0, 1), unsupported: unsupported)
+      |> Report.put_provenance(scope)
+
+    shard2 =
+      report(base_sites(0, 2, 2), unsupported: unsupported)
+      |> Report.put_provenance(scope)
+
+    assert {:ok, forward} = Merge.merge([shard1, shard2])
+    assert {:ok, reverse} = Merge.merge([shard2, shard1])
+    assert forward == reverse
+    assert forward["provenance"] == shard1["provenance"]
+
+    malformed = [
+      Map.put(shard1, "files", [%{"path" => "lib/demo.ex", "sha256" => "not-hex"}]),
+      Map.update!(shard1, "sites", fn [first | rest] -> [Map.delete(first, "kind") | rest] end),
+      Map.put(shard1, "unsupported", [
+        %{"file" => "../escape", "line" => 1, "column" => 1, "kind" => "branch", "reason" => "x"}
+      ]),
+      Map.put(shard1, "excluded", [
+        %{"file" => "lib/demo.ex", "line" => 0, "column" => 1, "kind" => "line", "reason" => "x"}
+      ]),
+      Map.put(shard1, "provenance", %{"schema_version" => 1}),
+      put_in(shard1, ["provenance", "snapshot", "identity"], String.duplicate("0", 64))
+    ]
+
+    for bad <- malformed do
+      assert {:error, {:invalid_report, _message}} = Merge.merge([bad])
+    end
+  end
+
   test "merge preserves identical provenance and rejects provenance or config mismatch" do
     scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
 
