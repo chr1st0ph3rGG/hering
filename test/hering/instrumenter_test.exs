@@ -20,7 +20,8 @@ defmodule Hering.InstrumenterTest do
       {:ok, session} = Session.start_source(fixture_source(), @fixture)
 
       try do
-        assert length(session.sites) == 4
+        branch_sites = Enum.filter(session.sites, &(&1["kind"] == "branch"))
+        assert length(branch_sites) == 4
 
         expected =
           MapSet.new([
@@ -31,24 +32,24 @@ defmodule Hering.InstrumenterTest do
           ])
 
         actual =
-          session.sites
+          branch_sites
           |> Enum.map(fn s -> {s["line"], s["column"], s["outcome"]} end)
           |> MapSet.new()
 
         assert actual == expected
-        assert Enum.all?(session.sites, &(&1["kind"] == "branch"))
         assert Enum.all?(session.sites, &(&1["hits"] == 0))
 
         ids = Enum.map(session.sites, & &1["id"])
         assert Enum.all?(ids, &is_binary/1)
-        assert length(Enum.uniq(ids)) == 4
+        assert length(Enum.uniq(ids)) == length(ids)
 
-        assert Runtime.snapshot(session.run) == Map.new(ids, &{&1, 0})
+        runtime_ids = Enum.map(Enum.reject(session.sites, &(&1["kind"] == "line")), & &1["id"])
+        assert Runtime.snapshot(session.run) == Map.new(runtime_ids, &{&1, 0})
 
         unsupported_kinds =
           session.unsupported |> Enum.map(& &1["kind"]) |> Enum.sort()
 
-        assert unsupported_kinds == ~w(condition function line statement)
+        assert unsupported_kinds == ["condition"]
         assert Enum.all?(session.unsupported, &(is_binary(&1["reason"]) and &1["reason"] != ""))
       after
         Session.stop(session)
@@ -104,14 +105,16 @@ defmodule Hering.InstrumenterTest do
                  "percent" => 100 * covered / 4
                }
 
-        for kind <- ~w(line statement function condition) do
-          assert report["summary"][kind] == %{"covered" => 0, "total" => 0, "percent" => nil}
-        end
+        assert report["summary"]["condition"] == %{
+                 "covered" => 0,
+                 "total" => 0,
+                 "percent" => nil
+               }
 
         unsupported_kinds =
           report["unsupported"] |> Enum.map(& &1["kind"]) |> Enum.sort()
 
-        assert unsupported_kinds == ~w(condition function line statement)
+        assert unsupported_kinds == ["condition"]
       end
     end
 

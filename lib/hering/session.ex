@@ -50,13 +50,17 @@ defmodule Hering.Session do
     with {:ok, file_entry} <- file_entry(file, source),
          token = Runtime.new_token(),
          {:ok, instrumented} <- Instrumenter.instrument(source, file, token) do
-      ids = Enum.map(instrumented.sites, & &1["id"])
+      ids =
+        instrumented.sites
+        |> Enum.reject(&(&1["kind"] == "line"))
+        |> Enum.map(& &1["id"])
+
       purge_module(instrumented.module)
 
       try do
         {:ok, run} = Runtime.start(ids, token: token)
 
-        case compile(instrumented.ast, compile_file) do
+        case compile(Instrumenter.to_compilable(instrumented.ast), compile_file) do
           {:ok, module} when module == instrumented.module ->
             {:ok,
              %{
@@ -90,10 +94,17 @@ defmodule Hering.Session do
   def finish(session, result) do
     try do
       snapshot = Runtime.snapshot(session.run)
+      line_hits = derive_line_hits(session.sites, snapshot)
 
       sites =
         Enum.map(session.sites, fn site ->
-          Map.put(site, "hits", Map.get(snapshot, site["id"], 0))
+          hits =
+            case site["kind"] do
+              "line" -> Map.get(line_hits, site["id"], 0)
+              _ -> Map.get(snapshot, site["id"], 0)
+            end
+
+          Map.put(site, "hits", hits)
         end)
 
       report =
@@ -140,6 +151,25 @@ defmodule Hering.Session do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # Line sites are derived from statement sites on the same line: a line is
+  # covered when any statement on it executed; the count is the sum of the
+  # statement hits on that line.
+  defp derive_line_hits(sites, snapshot) do
+    sums =
+      sites
+      |> Enum.filter(&(&1["kind"] == "statement"))
+      |> Enum.reduce(%{}, fn statement, acc ->
+        hits = Map.get(snapshot, statement["id"], 0)
+        Map.update(acc, {statement["file"], statement["line"]}, hits, &(&1 + hits))
+      end)
+
+    sites
+    |> Enum.filter(&(&1["kind"] == "line"))
+    |> Map.new(fn line_site ->
+      {line_site["id"], Map.get(sums, {line_site["file"], line_site["line"]}, 0)}
+    end)
   end
 
   defp read_file(abs) do
