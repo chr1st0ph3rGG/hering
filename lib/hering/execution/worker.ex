@@ -117,6 +117,11 @@ defmodule Hering.Execution.Worker do
 
     case Hering.MixAdapter.instrument_project([]) do
       {:ok, state} ->
+        # The worker itself already loaded the project with its isolated build
+        # path. Do not leak that controller-internal variable into user test
+        # processes or nested Mix commands.
+        System.delete_env("MIX_BUILD_PATH")
+
         test_outcome =
           try do
             Mix.Task.run("test", ["--no-compile" | args])

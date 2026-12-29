@@ -821,7 +821,7 @@ defmodule Hering.GateTest do
         fn r -> Map.update!(r, "completeness", &Map.delete(&1, "line")) end,
         fn r -> Map.update!(r, "completeness", &Map.put(&1, "mcdc", "complete")) end,
         fn r -> Map.update!(r, "completeness", &Map.put(&1, "branch", "maybe")) end,
-        fn r ->
+        fn _r ->
           report(%{"branch" => {1, 1}}, [unsupported_entry("branch")])
           |> Map.update!("completeness", &Map.put(&1, "branch", "complete"))
         end
