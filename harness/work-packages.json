@@ -181,6 +181,125 @@
       "interfaces": "Hering.Diff.evaluate/2 and evaluate/3 -> result with status, complete, passed, failures; explicit out_of_scope_paths option",
       "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-gate-hardening.md WP14. Changed in-scope .ex/.exs absent from report => incomplete false; unsupported/excluded in touched file => incomplete false; malformed reports/diffs rejected; heuristic-only mapping cannot pass. Explicit out-of-scope and non-applicable changes distinct from measured pass; zero denominator null; covered and uncovered cases remain correct. Real git diff regression, original oracle untouched, both CI pairs; blocks release.",
       "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP15",
+      "priority": "P0",
+      "title": "Explicit completeness and fail-closed gate contract",
+      "depends": [
+        "WP13",
+        "WP14"
+      ],
+      "paths": "lib/hering/report.ex; lib/hering/gate.ex; lib/hering/diff.ex; lib/hering/merge.ex; lib/mix/tasks/hering.gate.ex; test/hering/; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Proposed owner-approved schema v2 completeness per metric; schema v1 diagnostics and original contract adapter compatibility; existing Gate/Diff/CLI interfaces",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP15. Unknown/incomplete evidence fails strict gate even at 100%; v1 never proves completeness; malformed metadata rejected; merge conservatively aggregates completeness; exact thresholds and exit 0/3/1 semantics preserved; existing independent oracle unchanged. Public schema migration requires separate owner approval.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP16",
+      "priority": "P0",
+      "title": "OTP-owned counter lifecycle and token atomicity",
+      "depends": [
+        "WP02"
+      ],
+      "paths": "lib/hering/runtime.ex; lib/hering/runtime/registry.ex (if needed); test/hering/runtime_test.exs",
+      "interfaces": "Preserve Runtime.start/2, hit/2, snapshot/1, stop/1; proposed internal record/2 and close/1",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP16. Atomic token reservation; 20 simultaneous same-token starts yield one winner; stale stop cannot delete replacement; managed registry owner, deterministic failure/cleanup; late injected hits do not crash application or corrupt counters; joined concurrent exact counts, defined finalization and explicit incomplete evidence; race tests repeated 100 times.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP17",
+      "priority": "P0",
+      "title": "Separate BEAM worker and deterministic execution lifecycle",
+      "depends": [
+        "WP16",
+        "WP07"
+      ],
+      "paths": "lib/hering/session.ex; lib/hering/mix_adapter.ex; lib/mix/tasks/hering.ex; lib/hering/execution/worker.ex (if needed); test/integration/isolation_test.exs; test/integration/mix_test.exs",
+      "interfaces": "mix hering [ExUnit options]; disposable BEAM worker; preserve report and exit-status contract; independently validate --cover adapter",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP17. Two simultaneous workers using same module name return distinct correct results/counts without affecting caller; timeout, partial compile, crash, test failure and retry preserve status and diagnostics; no production artifact mutation or orphan worker; no hard purge in controller; no false fresh artifact.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP18",
+      "priority": "P0",
+      "title": "Compiler lifecycle and dependency-correct instrumentation",
+      "depends": [
+        "WP17"
+      ],
+      "paths": "lib/hering/mix_adapter.ex; lib/hering/instrumenter.ex; lib/mix/tasks/hering.ex; test/integration/compiler_lifecycle_test.exs; test/integration/mix_test.exs; docs/SUPPORT.md",
+      "interfaces": "Isolated coverage build preserves normal Mix compiler/dependency semantics",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP18. Temporary Mix projects with reverse alphabetical macro/struct dependencies, hooks and protocols have baseline parity; includes multi-module sources, custom elixirc_paths, dependency exclusion and failure recovery; no duplicate compile-time effects relative to baseline; both supported runtime pairs and refreshed core benchmark.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP19",
+      "priority": "P0",
+      "title": "Context-aware instrumentation and hygienic injected code",
+      "depends": [
+        "WP15",
+        "WP18"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/instrumentation/context.ex (if needed); test/hering/instrumenter_test.exs; test/hering/decision_test.exs; test/hering/fidelity_test.exs; docs/SUPPORT.md",
+      "interfaces": "Preserve Instrumenter.instrument/3, inventory/2, to_compilable/1; explicit per-metric completeness evidence",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP19. Piped and qualified decisions, local/remote/imported macros, macro arity and scope, quoted data, compile-time/pattern/guard contexts, alias shadowing: exact counts and baseline parity when supported, otherwise explicit unknown/unsupported and no speculative rewriting; strict gate rejects unknown; original oracle remains unchanged.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP20",
+      "priority": "P0",
+      "title": "Tail-position semantic fidelity",
+      "depends": [
+        "WP19"
+      ],
+      "paths": "lib/hering/instrumenter.ex; test/hering/fidelity_test.exs; test/hering/decision_test.exs; docs/SUPPORT.md",
+      "interfaces": "Existing instrumenter/report interfaces; explicit unsupported metric where safe instrumentation is impossible",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP20. 100000 tail calls for direct/mutual recursion and Boolean RHS/nested branches; baseline outputs, messages, exceptions, short-circuit and supported exact counts match; no asymptotic stack growth relative to baseline; unavailable condition coverage is explicit and strict fails.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP21",
+      "priority": "P0",
+      "title": "Report provenance and freshness verification",
+      "depends": [
+        "WP15",
+        "WP17",
+        "WP18"
+      ],
+      "paths": "lib/hering/report.ex; lib/hering/gate.ex; lib/hering/diff.ex; lib/hering/merge.ex; lib/mix/tasks/hering.gate.ex; test/hering/gate_test.exs; test/hering/diff_test.exs; test/hering/merge_test.exs; test/integration/diff_integrity_test.exs; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Proposed Report.verify_sources(report, root) -> :ok | {:error, reason}; strict source manifest, config and target snapshot identity",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP21. Fresh report may pass; modified, added or removed source, wrong config/snapshot, old artifact and unverifiable source fail closed; scope explicit; validate path boundaries and diff target; merge rejects provenance mismatch; no reliance on timestamps alone.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP22",
+      "priority": "P0",
+      "title": "Independent regression and release evidence gate",
+      "depends": [
+        "WP15",
+        "WP16",
+        "WP17",
+        "WP18",
+        "WP19",
+        "WP20",
+        "WP21"
+      ],
+      "paths": "test/integration/; test/hering/; benchmarks/ecosystem/; .github/workflows/ci.yml; docs/SUPPORT.md; docs/AGENT_INTEGRATION.md; owner-reviewed oracle additions only",
+      "interfaces": "Cumulative CI and independent release evidence; no publish or self-approval",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP22. Negative controls detect missing inventory, unknown completeness, tail-call degradation, same-token race, worker failure and stale report; original oracle unchanged; both CI runtime pairs, core ecosystem benchmark raw artifacts, exact commit and runtime traceability; independent acceptance of all P0 WPs, no unresolved fidelity failures.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP23",
+      "priority": "P2",
+      "title": "Consolidate shared measurement and report code",
+      "depends": [
+        "WP22"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/session.ex; lib/hering/mix_adapter.ex; lib/hering/report.ex; lib/hering/merge.ex; test/hering/report_test.exs; test/hering/merge_test.exs; test/hering/instrumenter_test.exs",
+      "interfaces": "Preserve public API, report schema and deterministic IDs; shared finalizer and canonical validation",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP23. Fixture/worker same data produce identical canonical sites, line sums and summary; merge rejects canonical invalid metadata and stays order independent; extract duplicate line-hit logic; split responsibilities only where helpful; no unrelated behavioral changes.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
 }
