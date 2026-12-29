@@ -6,7 +6,7 @@
 [coverdata, out_path, project_root] = System.argv()
 project_root = Path.expand(project_root)
 
-:ok = :cover.start()
+{:ok, _} = :cover.start()
 :ok = :cover.import(String.to_charlist(coverdata))
 modules = :cover.imported_modules()
 
