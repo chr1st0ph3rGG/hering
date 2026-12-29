@@ -1125,7 +1125,7 @@ defmodule Hering.Instrumenter do
 
   defp collect_modules({:defimpl, _meta, [proto_ast, opts, body]}, acc, parent) do
     protocol = alias_to_module(proto_ast, parent)
-    types = opts |> Keyword.get(:for, []) |> List.wrap()
+    types = opts |> Keyword.get(:for, []) |> unwrap_impl_types()
 
     impl_modules =
       Enum.map(types, fn type_ast ->
@@ -1152,6 +1152,12 @@ defmodule Hering.Instrumenter do
   end
 
   defp collect_modules(_other, acc, _parent), do: acc
+
+  defp unwrap_impl_types({:__hering_literal__, _meta, [payload]}),
+    do: unwrap_impl_types(payload)
+
+  defp unwrap_impl_types(list) when is_list(list), do: list
+  defp unwrap_impl_types(single), do: [single]
 
   defp alias_to_module({:__aliases__, _meta, parts}, parent) do
     parts =

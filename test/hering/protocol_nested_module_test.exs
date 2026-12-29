@@ -37,6 +37,10 @@ defmodule Hering.ProtocolNestedModuleTest do
       def area(value), do: if(value > 0, do: value * 2, else: 0)
     end
 
+    defimpl HeringTestNested.Shape, for: [Float, Atom] do
+      def area(value), do: value
+    end
+
     defmodule HeringTestNested.QuotedImpl do
       defmacro define(module) do
         quote do
@@ -51,6 +55,8 @@ defmodule Hering.ProtocolNestedModuleTest do
     assert {:ok, instrumented} = Instrumenter.instrument(source, "lib/shape.ex", "tok")
     assert HeringTestNested.Shape in instrumented.modules
     assert HeringTestNested.Shape.Integer in instrumented.modules
+    assert HeringTestNested.Shape.Float in instrumented.modules
+    assert HeringTestNested.Shape.Atom in instrumented.modules
     assert HeringTestNested.QuotedImpl in instrumented.modules
 
     refute Enum.any?(
@@ -65,6 +71,8 @@ defmodule Hering.ProtocolNestedModuleTest do
 
     assert HeringTestNested.Shape in compiled
     assert HeringTestNested.Shape.Integer in compiled
+    assert HeringTestNested.Shape.Float in compiled
+    assert HeringTestNested.Shape.Atom in compiled
     assert Enum.any?(instrumented.sites, &(&1["kind"] == "function"))
   end
 end
