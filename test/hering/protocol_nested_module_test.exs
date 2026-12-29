@@ -59,9 +59,15 @@ defmodule Hering.ProtocolNestedModuleTest do
     assert HeringTestNested.Shape.Atom in instrumented.modules
     assert HeringTestNested.QuotedImpl in instrumented.modules
 
+    allowed_impls = [
+      HeringTestNested.Shape.Integer,
+      HeringTestNested.Shape.Float,
+      HeringTestNested.Shape.Atom
+    ]
+
     refute Enum.any?(
              instrumented.modules,
-             &(Atom.to_string(&1) =~ "Shape." and &1 != HeringTestNested.Shape.Integer)
+             &(Atom.to_string(&1) =~ "Shape." and &1 not in allowed_impls)
            )
 
     compiled =
