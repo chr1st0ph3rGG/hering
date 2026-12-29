@@ -101,6 +101,37 @@ compile-time macro expansion) explicitly in
 `docs/ECOSYSTEM_BENCHMARK.md`; those differences are not silently dropped or
 reported as fully covered.
 
+## Independent regression and release evidence (WP22)
+
+Release evidence is independently auditable from the exact commit and runtime:
+ordinary gates run on both CI matrix pairs (`1.18.4/OTP 27.3.4` and
+`1.20.5/OTP 28.5`), and CI records the commit, Elixir/OTP/ERTS and Python
+versions in `release-trace.txt` alongside the validated Hering report artifact.
+`test/integration/release_evidence_test.exs` contains independent regression
+fixtures and negative controls:
+
+- a hand-authored branch/condition expectation catches a report whose
+  inventory silently drops a branch site even after its summary is re-derived;
+- a fresh complete supported fixture passes strict completeness/gate checks,
+  while an `unknown` completeness report is rejected as `unknown_completeness`;
+- a tail-call degradation detector separates a baseline tail-recursive loop
+  from a deliberately post-call-wrapped non-tail-control implementation;
+- a barrier-started 20-way same-token race accepts exactly one winner, and a
+  non-atomic control with two winners fails the same gate;
+- a failed worker compilation with a pre-existing stale report publishes
+  nothing and removes the stale artifact;
+- a stale source edit fails `Report.verify_sources/2` and the strict gate with
+  `source_hash_mismatch`.
+
+The owner-controlled oracle (`harness/check.py`,
+`harness/fixtures/decisions.json`) is unchanged; additions only extend local
+independent controls. Full pinned core benchmark evidence, when run for
+WP12/WP22/release verification, lives under `.hering/evidence/WP22/` and is
+traceable to the exact commit/runtime in `docs/ECOSYSTEM_BENCHMARK.md`;
+ordinary per-WP acceptance does not run the external benchmark. No release or
+publish action is self-approved by the implementer: independent review remains
+required.
+
 ## Compilation lifecycle and worker isolation (WP17/WP18)
 
 Standalone `mix hering` never instruments in the caller VM. The Mix task is a

@@ -44,10 +44,24 @@ jobs:
       - name: Hering self-coverage report
         run: mix hering
 
+      - name: Record release evidence trace
+        run: |
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            elixir --version
+            erl -noshell -eval 'io:format("erts=~s~n", [erlang:system_info(version)]), halt().'
+            python3 --version
+          } > release-trace.txt
+
+      - name: Release evidence controls
+        run: mix test test/integration/release_evidence_test.exs test/hering/fidelity_test.exs test/hering/gate_test.exs
+
       - name: Upload Hering report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hering-report-${{ matrix.elixir }}-${{ matrix.otp }}
-          path: cover/hering.json
+          path: |
+            cover/hering.json
+            release-trace.txt
           if-no-files-found: ignore

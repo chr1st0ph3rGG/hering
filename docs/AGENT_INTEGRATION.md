@@ -312,6 +312,32 @@ be killed by the evidence layer:
   `"then"`), which is what the independent fixture expectations in
   `harness/fixtures/decisions.json` check.
 
+## Independent regression and release evidence (WP22)
+
+`test/integration/release_evidence_test.exs` adds independent regression
+fixtures and negative controls without changing `harness/check.py` or
+`harness/fixtures/decisions.json`:
+
+- hand-authored branch/condition expectations catch a report with a missing
+  branch site even when its summary is re-derived; a fresh complete fixture
+  passes strict gate checks with verified provenance;
+- an `unknown` completeness report fails with `unknown_completeness`;
+- a tail-call degradation detector separates baseline tail recursion from a
+  deliberately post-call-wrapped non-tail control;
+- a barrier-started 20-way same-token race accepts exactly one winner and a
+  simulated two-winner non-atomic control fails the same check;
+- a failed worker compilation with a pre-existing stale report publishes no
+  report and removes the stale artifact;
+- a stale source edit fails `Report.verify_sources/2` and the strict gate.
+
+CI on both runtime matrix pairs records `commit`, Elixir/OTP/ERTS and Python
+versions in `release-trace.txt` and uploads it with the validated Hering
+report. Full pinned core benchmark evidence for WP12/WP22/release verification
+is stored under `.hering/evidence/WP22/` with exact commit/runtime metadata in
+`docs/ECOSYSTEM_BENCHMARK.md`; ordinary per-WP acceptance uses local
+deterministic fixtures instead. Independent reviewer acceptance is required;
+the implementer does not self-approve, publish or merge protected branches.
+
 ## Benchmarks
 
 Measurements taken 2026-12-29 on the development container: Elixir 1.20.5
