@@ -1,9 +1,7 @@
 defmodule Hering.InstrumenterTest do
   use ExUnit.Case, async: false
 
-  alias Hering.Report
-  alias Hering.Runtime
-  alias Hering.Session
+  alias Hering.{Gate, Report, Runtime, Session}
 
   @fixture "harness/fixtures/decisions.ex"
 
@@ -297,5 +295,100 @@ defmodule Hering.InstrumenterTest do
     flunk("expected an exception")
   rescue
     exception -> Exception.message(exception)
+  end
+
+  describe "explicit per-metric completeness evidence" do
+    test "clean accepted subset reports complete per metric in inventory and report" do
+      assert {:ok, inventory} = Hering.Instrumenter.inventory(fixture_source(), @fixture)
+      complete = Map.new(~w(line statement function branch condition), &{&1, "complete"})
+      assert inventory["completeness"] == complete
+
+      {:ok, session} = Session.start_source(fixture_source(), @fixture)
+
+      try do
+        {:ok, report} = Session.finish(session, :manual)
+        assert report["completeness"] == complete
+
+        assert {:ok, result} =
+                 Gate.evaluate(report, %{
+                   required: ~w(line statement function branch condition),
+                   thresholds: %{},
+                   strict_unsupported: true,
+                   allow_zero_denominator: true
+                 })
+
+        assert result["passed"] == true
+      after
+        Session.stop(session)
+      end
+    end
+
+    test "unsupported guards make only the affected metric incomplete" do
+      source = """
+      defmodule HeringCompleteness.Guard do
+        def classify(x) when is_integer(x), do: x
+      end
+      """
+
+      assert {:ok, inventory} =
+               Hering.Instrumenter.inventory(source, "test/fixtures/completeness_guard.ex")
+
+      completeness = inventory["completeness"]
+      assert completeness["condition"] == "incomplete"
+      assert completeness["line"] == "complete"
+      assert completeness["statement"] == "complete"
+      assert completeness["function"] == "complete"
+      assert completeness["branch"] == "complete"
+    end
+
+    test "unknown external macro context leaves AST untouched and reports unknown/unsupported" do
+      source = """
+      defmodule HeringCompleteness.UnknownMacro do
+        require HeringCtxFixtures.NotLoadedMacro
+
+        def run(flag) do
+          HeringCtxFixtures.NotLoadedMacro.raw(if flag, do: :yes, else: :no)
+        end
+      end
+      """
+
+      assert {:ok, inventory} =
+               Hering.Instrumenter.inventory(source, "test/fixtures/unknown_macro.ex")
+
+      assert Enum.filter(inventory["sites"], &(&1["kind"] in ["branch", "condition"])) == []
+      assert inventory["completeness"]["branch"] == "unknown"
+      assert inventory["completeness"]["condition"] == "unknown"
+      assert inventory["completeness"]["line"] == "complete"
+      assert inventory["completeness"]["statement"] == "complete"
+      assert inventory["completeness"]["function"] == "complete"
+
+      entries = Enum.filter(inventory["unsupported"], &(&1["line"] == 5))
+      assert Enum.any?(entries, &(&1["kind"] == "branch" and &1["reason"] =~ "unknown"))
+      assert Enum.any?(entries, &(&1["kind"] == "condition" and &1["reason"] =~ "unknown"))
+
+      assert {:error, {:unsupported, _}} =
+               Session.start_source(source, "test/fixtures/unknown_macro.ex", strict: true)
+
+      report =
+        Report.build(
+          [Report.file("test/fixtures/unknown_macro.ex", source)],
+          inventory["sites"],
+          inventory["unsupported"],
+          [],
+          inventory["completeness"]
+        )
+
+      assert {:error, gate} =
+               Gate.evaluate(report, %{
+                 required: ~w(line statement function branch condition),
+                 thresholds: %{},
+                 strict_unsupported: true,
+                 allow_zero_denominator: true
+               })
+
+      assert gate["passed"] == false
+
+      assert Enum.any?(gate["failures"], &(&1["metric"] in ["branch", "condition"]))
+    end
   end
 end

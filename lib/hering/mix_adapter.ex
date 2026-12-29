@@ -20,6 +20,7 @@ defmodule Hering.MixAdapter do
   """
 
   alias Hering.{Instrumenter, Report, Runtime}
+  alias Hering.Instrumentation.Context
 
   @doc """
   Mix `test_coverage` tool entry point (`mix test --cover`).
@@ -158,7 +159,17 @@ defmodule Hering.MixAdapter do
           Map.put(site, "hits", hits)
         end)
 
-      report = Report.build(state.files, sites, state.unsupported, Map.get(state, :excluded, []))
+      completeness = Map.get(state, :completeness, default_adapter_completeness())
+
+      report =
+        Report.build(
+          state.files,
+          sites,
+          state.unsupported,
+          Map.get(state, :excluded, []),
+          completeness
+        )
+
       output = Keyword.get(opts, :output, "cover")
       File.mkdir_p!(output)
       path = Path.join(output, "hering.json")
@@ -184,7 +195,9 @@ defmodule Hering.MixAdapter do
   defp prepare_project(config) do
     with {:ok, sources} <- collect_sources(config),
          token = Runtime.new_token(),
-         {:ok, instrumented, excluded, skipped} <- instrument_sources(sources, token),
+         module_index = Context.index_sources(Enum.map(sources, & &1.source)),
+         {:ok, instrumented, excluded, skipped} <-
+           instrument_sources(sources, token, module_index),
          {:ok, uninstrumented} <- parse_skipped_sources(skipped) do
       {:ok,
        %{
@@ -239,8 +252,38 @@ defmodule Hering.MixAdapter do
       sites: Enum.flat_map(prepared.instrumented, & &1.sites),
       unsupported: Enum.flat_map(prepared.instrumented, & &1.unsupported),
       files: Enum.map(prepared.sources, & &1.file_entry),
-      excluded: prepared.excluded
+      excluded: prepared.excluded,
+      completeness: aggregate_completeness(prepared.instrumented, prepared.excluded)
     }
+  end
+
+  defp aggregate_completeness(instrumented, excluded) do
+    metrics = ~w(line statement function branch condition)
+
+    Map.new(metrics, fn metric ->
+      states = Enum.map(instrumented, fn source -> Map.fetch!(source.completeness, metric) end)
+
+      state =
+        cond do
+          "incomplete" in states ->
+            "incomplete"
+
+          "unknown" in states ->
+            "unknown"
+
+          excluded != [] ->
+            "unknown"
+
+          true ->
+            "complete"
+        end
+
+      {metric, state}
+    end)
+  end
+
+  defp default_adapter_completeness do
+    Map.new(~w(line statement function branch condition), &{&1, "unknown"})
   end
 
   defp expected_modules(sources) do
@@ -476,12 +519,12 @@ defmodule Hering.MixAdapter do
     abs == deps_path or String.starts_with?(abs, deps_path <> "/")
   end
 
-  defp instrument_sources(sources, token) do
+  defp instrument_sources(sources, token, module_index) do
     sources
     |> Enum.reduce_while({:ok, {[], [], []}}, fn source,
                                                  {:ok,
                                                   {instrumented_acc, excluded_acc, skipped_acc}} ->
-      case Instrumenter.instrument(source.source, source.rel, token) do
+      case Instrumenter.instrument(source.source, source.rel, token, module_index: module_index) do
         {:ok, instrumented} ->
           if Hering.Runtime in instrumented.modules do
             # Instrumenting the hit-counter runtime itself would make its

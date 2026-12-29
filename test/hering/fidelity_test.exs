@@ -1,3 +1,48 @@
+defmodule HeringCtxFixtures.FuncSame do
+  def same(value), do: {:function, value}
+end
+
+defmodule HeringCtxFixtures.MacroSame do
+  defmacro same(value) do
+    quote do
+      {:macro, unquote(value)}
+    end
+  end
+end
+
+defmodule HeringCtxFixtures.InspectingDsl do
+  defmacro raw(ast, opts \\ []) do
+    text = Macro.to_string(ast)
+
+    quote do
+      {:raw, unquote(text), unquote(opts), unquote(ast)}
+    end
+  end
+end
+
+defmodule HeringCtxFixtures.Shadow do
+  defmodule Runtime do
+    def record(_token, _id) do
+      raise "shadowed Hering alias runtime called"
+    end
+  end
+
+  defmodule BadBooleanError do
+    def exception(_opts) do
+      raise "shadowed BadBooleanError alias called"
+    end
+  end
+end
+
+defmodule HeringCtxFixtures.OtherKernel do
+  def if(flag, opts) do
+    case flag do
+      value when value in [false, nil] -> Keyword.get(opts, :else)
+      _ -> Keyword.get(opts, :do)
+    end
+  end
+end
+
 defmodule Hering.FidelityTest do
   use ExUnit.Case, async: false
 
@@ -201,6 +246,13 @@ defmodule Hering.FidelityTest do
     |> Enum.filter(&(&1["kind"] == "statement" and &1["line"] == line))
     |> Enum.map(& &1["hits"])
     |> Enum.sum()
+  end
+
+  defp exception_message(fun) do
+    fun.()
+    flunk("expected an exception")
+  rescue
+    exception -> Exception.message(exception)
   end
 
   describe "guards" do
@@ -425,6 +477,247 @@ defmodule Hering.FidelityTest do
 
       assert report["unsupported"] == []
       assert report["result"] === "yes"
+    end
+  end
+
+  describe "context-aware hygiene and macro boundaries" do
+    test "generated calls and exceptions ignore user alias shadowing" do
+      source = """
+      defmodule HeringCtxFixtures.AliasTarget do
+        alias HeringCtxFixtures.Shadow, as: Hering
+        alias HeringCtxFixtures.Shadow, as: BadBooleanError
+
+        def run(flag) do
+          if flag do
+            :yes
+          else
+            :no
+          end
+        end
+
+        def strict(value), do: value and true
+      end
+      """
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/ctx_alias_shadow.ex",
+          HeringCtxFixtures.AliasTarget,
+          fn mod ->
+            mod.run(true)
+          end
+        )
+
+      assert report["unsupported"] == []
+
+      assert Enum.any?(
+               report["sites"],
+               &(&1["kind"] == "branch" and &1["outcome"] == "then" and &1["hits"] == 1)
+             )
+
+      baseline_message = exception_message(fn -> 1 and true end)
+
+      {:ok, session} = Session.start_source(source, "test/fixtures/ctx_alias_shadow_strict.ex")
+
+      try do
+        assert_raise BadBooleanError, baseline_message, fn ->
+          apply(HeringCtxFixtures.AliasTarget, :strict, [1])
+        end
+      after
+        Session.stop(session)
+      end
+    end
+
+    test "alias shadowing Kernel.if resolves to the aliased function, not the builtin macro" do
+      source = """
+      defmodule HeringCtxFixtures.KernelAliasTarget do
+        alias HeringCtxFixtures.OtherKernel, as: Kernel
+
+        def run(flag), do: Kernel.if(flag, do: :yes, else: :no)
+      end
+      """
+
+      assert {:ok, inventory} =
+               Hering.Instrumenter.inventory(source, "test/fixtures/ctx_kernel_alias.ex")
+
+      assert Enum.filter(inventory["sites"], &(&1["kind"] in ["branch", "condition"])) == []
+      assert inventory["unsupported"] == []
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/ctx_kernel_alias.ex",
+          HeringCtxFixtures.KernelAliasTarget,
+          fn mod ->
+            mod.run(true)
+          end
+        )
+
+      assert Enum.filter(report["sites"], &(&1["kind"] in ["branch", "condition"])) == []
+    end
+
+    test "module-level compile-time if and quoted data are not runtime-instrumented" do
+      source = """
+      defmodule HeringCtxFixtures.ModuleLevel do
+        if false do
+          def unreachable, do: :never
+        else
+          def reachable, do: :runtime_value
+        end
+
+        def quoted do
+          quote do
+            if true, do: :quoted_yes, else: :quoted_no
+          end
+        end
+
+        def run(flag), do: if(flag, do: :yes, else: :no)
+      end
+      """
+
+      assert {:ok, inventory} =
+               Hering.Instrumenter.inventory(source, "test/fixtures/ctx_module_level.ex")
+
+      runtime_branch_lines =
+        inventory["sites"]
+        |> Enum.filter(&(&1["kind"] == "branch"))
+        |> Enum.map(& &1["line"])
+        |> Enum.uniq()
+
+      assert runtime_branch_lines == [14]
+
+      compile_time_unsupported =
+        Enum.filter(
+          inventory["unsupported"],
+          &(&1["line"] == 2 and &1["kind"] in ["branch", "condition"])
+        )
+
+      refute compile_time_unsupported == []
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/ctx_module_level.ex",
+          HeringCtxFixtures.ModuleLevel,
+          fn mod ->
+            {mod.run(true), mod.quoted()}
+          end
+        )
+
+      assert Enum.all?(report["sites"], &(not (&1["kind"] == "branch" and &1["line"] == 2)))
+    end
+
+    test "remote and imported macros inspecting AST receive untouched arguments" do
+      remote = """
+      defmodule HeringCtxFixtures.RemoteMacroTarget do
+        require HeringCtxFixtures.InspectingDsl
+
+        def run(flag) do
+          HeringCtxFixtures.InspectingDsl.raw(if flag, do: :yes, else: :no)
+        end
+      end
+      """
+
+      assert_same(
+        remote,
+        "test/fixtures/ctx_remote_macro.ex",
+        HeringCtxFixtures.RemoteMacroTarget,
+        fn mod ->
+          mod.run(true)
+        end
+      )
+
+      remote_report =
+        instrumented(remote, "test/fixtures/ctx_remote_macro.ex", fn mod -> mod.run(true) end)
+        |> elem(1)
+
+      macro_call_line = 5
+
+      assert Enum.filter(
+               remote_report["sites"],
+               &(&1["kind"] in ["branch", "condition"] and &1["line"] == macro_call_line)
+             ) == []
+
+      assert Enum.any?(
+               remote_report["unsupported"],
+               &(&1["kind"] == "branch" and &1["line"] == macro_call_line)
+             )
+
+      imported = """
+      defmodule HeringCtxFixtures.ImportedMacroTarget do
+        import HeringCtxFixtures.InspectingDsl
+
+        def run(flag) do
+          raw(if flag, do: :yes, else: :no)
+        end
+      end
+      """
+
+      assert_same(
+        imported,
+        "test/fixtures/ctx_imported_macro.ex",
+        HeringCtxFixtures.ImportedMacroTarget,
+        fn mod ->
+          mod.run(true)
+        end
+      )
+
+      imported_report =
+        instrumented(imported, "test/fixtures/ctx_imported_macro.ex", fn mod -> mod.run(true) end)
+        |> elem(1)
+
+      assert Enum.filter(
+               imported_report["sites"],
+               &(&1["kind"] in ["branch", "condition"] and &1["line"] == 5)
+             ) == []
+
+      assert Enum.any?(
+               imported_report["unsupported"],
+               &(&1["kind"] == "branch" and &1["line"] == 5)
+             )
+    end
+
+    test "same-name function and macro in separate modules are distinguished" do
+      source = """
+      defmodule HeringCtxFixtures.SameNameTarget do
+        require HeringCtxFixtures.MacroSame
+
+        def run(flag) do
+          a = HeringCtxFixtures.FuncSame.same(if flag, do: :yes, else: :no)
+          b = HeringCtxFixtures.MacroSame.same(if flag, do: :no, else: :yes)
+          {a, b}
+        end
+      end
+      """
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/ctx_same_name.ex",
+          HeringCtxFixtures.SameNameTarget,
+          fn mod ->
+            mod.run(true)
+          end
+        )
+
+      branch_lines =
+        report["sites"]
+        |> Enum.filter(&(&1["kind"] == "branch" and &1["outcome"] == "then"))
+        |> Enum.map(& &1["line"])
+        |> Enum.uniq()
+
+      assert branch_lines == [5]
+      assert Enum.any?(report["unsupported"], &(&1["kind"] == "branch" and &1["line"] == 6))
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/ctx_same_name_strict.ex",
+                 strict: true
+               )
+
+      assert Enum.any?(entries, &(&1["kind"] == "branch" and &1["line"] == 6))
     end
   end
 end
