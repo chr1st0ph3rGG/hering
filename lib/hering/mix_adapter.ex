@@ -53,33 +53,77 @@ defmodule Hering.MixAdapter do
     try do
       config = Mix.Project.config()
 
-      with {:ok, sources} <- collect_sources(config),
-           token = Runtime.new_token(),
-           {:ok, instrumented, excluded} <- instrument_sources(sources, token) do
-        ids =
-          instrumented
-          |> Enum.flat_map(& &1.sites)
-          |> Enum.reject(&(&1["kind"] == "line"))
-          |> Enum.map(& &1["id"])
+      with {:ok, prepared} <- prepare_project(config),
+           {:ok, run} <- start_runtime(prepared) do
+        case load_instrumented(prepared.instrumented) do
+          {:ok, loaded} ->
+            {:ok, build_state(run, loaded, prepared)}
 
-        case Runtime.start(ids, token: token) do
-          {:ok, run} ->
-            case load_instrumented(instrumented) do
-              {:ok, loaded} ->
-                {:ok,
-                 %{
-                   run: run,
-                   modules: loaded,
-                   sites: Enum.flat_map(instrumented, & &1.sites),
-                   unsupported: Enum.flat_map(instrumented, & &1.unsupported),
-                   files: Enum.map(sources, & &1.file_entry),
-                   excluded: excluded
-                 }}
+          {:error, reason} ->
+            Runtime.stop(run)
+            {:error, reason}
+        end
+      end
+    rescue
+      exception -> {:error, {:adapter_error, Exception.message(exception)}}
+    end
+  end
 
-              {:error, reason} ->
-                Runtime.stop(run)
-                {:error, reason}
-            end
+  @doc """
+  Instruments the current project and compiles the instrumented modules through
+  the Mix compiler's dependency scheduling, for standalone worker execution.
+
+  The resolved project sources are prepared as dependency-correct compile
+  wrappers in an isolated mirror directory; the worker project configuration
+  points `elixirc_paths` at that mirror for one normal `Mix.Task.run("compile")`
+  pass. Each wrapper compiles the original instrumented AST with the original
+  absolute source path, so logical source metadata, compile hooks, macros,
+  structs and protocol implementations follow the same Mix/Elixir compiler
+  scheduling as an uninstrumented build, but with a single compilation pass.
+
+  Options:
+
+    * `:compile_dir` - writable temporary directory for the compile mirror
+      (defaults to a unique directory under the system temp directory)
+
+  Returns `{:ok, state}` or `{:error, reason}`. Unsupported project lifecycle
+  configurations (umbrella projects, non-standard compilers or custom parser
+  options) are rejected conservatively instead of being approximated.
+  """
+  @spec instrument_worker_project(keyword()) :: {:ok, map()} | {:error, term()}
+  def instrument_worker_project(opts \\ []) when is_list(opts) do
+    try do
+      config = Mix.Project.config()
+
+      with :ok <- validate_worker_lifecycle(config),
+           {:ok, prepared} <- prepare_project(config),
+           {:ok, run} <- start_runtime(prepared) do
+        mirror_dir =
+          opts[:compile_dir] ||
+            Path.join(System.tmp_dir!(), "hering_compile_#{System.unique_integer([:positive])}")
+
+        try do
+          with {:ok, _mirror} <-
+                 prepare_compile_mirror(
+                   prepared.instrumented ++ prepared.uninstrumented,
+                   mirror_dir
+                 ),
+               {:ok, _project} <- override_project_config(mirror_dir, config),
+               :ok <- compile_with_mix_compiler(prepared) do
+            {:ok, build_state(run, expected_modules(prepared.instrumented), prepared)}
+          else
+            {:error, reason} ->
+              Runtime.stop(run)
+              {:error, reason}
+          end
+        rescue
+          exception ->
+            Runtime.stop(run)
+            reraise exception, __STACKTRACE__
+        catch
+          kind, reason ->
+            Runtime.stop(run)
+            :erlang.raise(kind, reason, __STACKTRACE__)
         end
       end
     rescue
@@ -135,6 +179,254 @@ defmodule Hering.MixAdapter do
     end
   end
 
+  # --- Worker compiler integration --------------------------------------
+
+  defp prepare_project(config) do
+    with {:ok, sources} <- collect_sources(config),
+         token = Runtime.new_token(),
+         {:ok, instrumented, excluded, skipped} <- instrument_sources(sources, token),
+         {:ok, uninstrumented} <- parse_skipped_sources(skipped) do
+      {:ok,
+       %{
+         sources: sources,
+         instrumented: instrumented,
+         uninstrumented: uninstrumented,
+         excluded: excluded,
+         token: token
+       }}
+    end
+  end
+
+  defp parse_skipped_sources(skipped) do
+    Enum.reduce_while(skipped, {:ok, []}, fn source, {:ok, acc} ->
+      try do
+        ast = Code.string_to_quoted!(source.source, columns: true)
+
+        entry = %{
+          rel: source.rel,
+          abs: source.abs,
+          ast: ast,
+          modules: source.modules
+        }
+
+        {:cont, {:ok, [entry | acc]}}
+      rescue
+        exception ->
+          {:halt,
+           {:error, {:skipped_source_parse_failed, source.rel, Exception.message(exception)}}}
+      end
+    end)
+    |> case do
+      {:ok, entries} -> {:ok, Enum.reverse(entries)}
+      error -> error
+    end
+  end
+
+  defp start_runtime(prepared) do
+    ids =
+      prepared.instrumented
+      |> Enum.flat_map(& &1.sites)
+      |> Enum.reject(&(&1["kind"] == "line"))
+      |> Enum.map(& &1["id"])
+
+    Runtime.start(ids, token: prepared.token)
+  end
+
+  defp build_state(run, modules, prepared) do
+    %{
+      run: run,
+      modules: modules,
+      sites: Enum.flat_map(prepared.instrumented, & &1.sites),
+      unsupported: Enum.flat_map(prepared.instrumented, & &1.unsupported),
+      files: Enum.map(prepared.sources, & &1.file_entry),
+      excluded: prepared.excluded
+    }
+  end
+
+  defp expected_modules(sources) do
+    sources
+    |> Enum.flat_map(& &1.modules)
+    |> Enum.uniq()
+  end
+
+  defp validate_worker_lifecycle(config) do
+    cond do
+      Mix.Project.umbrella?() ->
+        {:error, {:unsupported_lifecycle, :umbrella}}
+
+      (config[:compilers] || Mix.compilers()) != Mix.compilers() ->
+        {:error, {:unsupported_lifecycle, {:compilers, config[:compilers] || Mix.compilers()}}}
+
+      custom_parser_options?(config) ->
+        {:error, {:unsupported_lifecycle, :custom_parser_options}}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp custom_parser_options?(config) do
+    options = config[:elixirc_options] || []
+    Keyword.get(options, :parser_options, []) not in [[], nil]
+  end
+
+  defp prepare_compile_mirror(instrumented, mirror_dir) do
+    File.rm_rf!(mirror_dir)
+    File.mkdir_p!(Path.join(mirror_dir, "asts"))
+
+    Enum.with_index(instrumented)
+    |> Enum.reduce_while({:ok, %{}}, fn {source, index}, {:ok, acc} ->
+      ast_path = Path.join([mirror_dir, "asts", "source_#{index}.etf"])
+      wrapper_path = Path.join([mirror_dir, "sources", "source_#{index}.ex"])
+
+      try do
+        File.mkdir_p!(Path.dirname(wrapper_path))
+        ast = Instrumenter.to_compilable(source.ast)
+        File.write!(ast_path, :erlang.term_to_binary(ast))
+
+        wrapper = """
+        Code.compile_quoted(
+          :erlang.binary_to_term(File.read!(#{inspect(ast_path)})),
+          #{inspect(source.abs)}
+        )
+        """
+
+        File.write!(wrapper_path, wrapper)
+        {:cont, {:ok, Map.put(acc, source.rel, wrapper_path)}}
+      rescue
+        exception ->
+          {:halt, {:error, {:mirror_failed, source.rel, Exception.message(exception)}}}
+      end
+    end)
+  end
+
+  defp override_project_config(mirror_dir, config) do
+    original = Mix.Project.get!()
+    project_file = Mix.Project.project_file()
+    app = config[:app]
+    config_key = {__MODULE__, :worker_project_config, System.unique_integer([:positive])}
+    worker_config = Keyword.put(config, :elixirc_paths, [mirror_dir])
+    :persistent_term.put(config_key, worker_config)
+
+    module =
+      Module.concat(
+        Hering.WorkerProject,
+        "P#{System.unique_integer([:positive, :monotonic])}"
+      )
+
+    _compiled =
+      Module.create(
+        module,
+        quote do
+          def project, do: :persistent_term.get(unquote(Macro.escape(config_key)))
+
+          def application do
+            if function_exported?(unquote(original), :application, 0) do
+              unquote(original).application()
+            else
+              []
+            end
+          end
+        end,
+        Macro.Env.location(__ENV__)
+      )
+
+    Mix.Project.pop()
+    Mix.Project.push(module, project_file, app)
+    {:ok, %{module: module, original: original, config_key: config_key}}
+  rescue
+    exception -> {:error, {:project_override_failed, Exception.message(exception)}}
+  end
+
+  defp compile_with_mix_compiler(prepared) do
+    previous = Code.compiler_options()
+    Code.compiler_options(ignore_module_conflict: true)
+
+    try do
+      Mix.Task.run("compile")
+
+      case find_missing_module(prepared.instrumented ++ prepared.uninstrumented) do
+        nil ->
+          remap_original_app_dirs()
+          :ok
+
+        {rel, module} ->
+          {:error, {:module_missing_after_compile, rel, module}}
+      end
+    rescue
+      exception in [CompileError, Mix.Error] ->
+        {:error, {:compile_failed, Exception.message(exception)}}
+
+      exception ->
+        {:error, {:compile_failed, Exception.message(exception)}}
+    catch
+      kind, reason ->
+        {:error, {:compile_failed, "#{kind}: #{inspect(reason)}"}}
+    after
+      restore_compiler_option(previous)
+    end
+  end
+
+  # Keep `Application.app_dir/1` and application resource lookup anchored to
+  # the project's real build tree (baseline semantics) while still loading and
+  # running the instrumented beams from the isolated build copy. For the
+  # current project app, copy the instrumented beam files to a neutral ebin
+  # directory (so module loading still prefers instrumented code), remove the
+  # isolated `/lib/<app>/ebin` path, and append the original ebin directory so
+  # `:code.lib_dir/1` resolves to the real project build path.
+  defp remap_original_app_dirs do
+    with original_build when is_binary(original_build) <-
+           System.get_env("HERING_WORKER_ORIGINAL_BUILD_PATH"),
+         true <- original_build != "",
+         config = Mix.Project.config(),
+         app when is_atom(app) and not is_nil(app) <- config[:app] do
+      app_name = Atom.to_string(app)
+      isolated_ebin = Mix.Project.compile_path(config)
+      isolated_app = Path.join(isolated_ebin, app_name <> ".app")
+      original_ebin = Path.join([original_build, "lib", app_name, "ebin"])
+      original_app = Path.join(original_ebin, app_name <> ".app")
+
+      if File.regular?(isolated_app) and File.regular?(original_app) do
+        beam_dir = Path.join(Mix.Project.build_path(config), "hering_project_beams")
+        File.rm_rf!(beam_dir)
+        File.mkdir_p!(beam_dir)
+
+        isolated_ebin
+        |> Path.join("*.beam")
+        |> Path.wildcard()
+        |> Enum.each(fn beam ->
+          File.cp!(beam, Path.join(beam_dir, Path.basename(beam)))
+        end)
+
+        Code.prepend_path(beam_dir)
+        _ = Code.delete_path(isolated_ebin)
+        _ = :code.add_pathz(String.to_charlist(original_ebin))
+      end
+    end
+
+    :ok
+  end
+
+  defp find_missing_module(instrumented) do
+    Enum.find_value(instrumented, fn source ->
+      case Enum.find(source.modules, fn module -> not Code.ensure_loaded?(module) end) do
+        nil -> nil
+        module -> {source.rel, module}
+      end
+    end)
+  end
+
+  defp restore_compiler_option(previous) do
+    previous_value =
+      cond do
+        is_map(previous) -> Map.get(previous, :ignore_module_conflict, false)
+        is_list(previous) -> Keyword.get(previous, :ignore_module_conflict, false)
+        true -> false
+      end
+
+    Code.compiler_options(ignore_module_conflict: previous_value)
+  end
+
   # --- Source collection ------------------------------------------------
 
   defp collect_sources(config) do
@@ -186,13 +478,17 @@ defmodule Hering.MixAdapter do
 
   defp instrument_sources(sources, token) do
     sources
-    |> Enum.reduce_while({:ok, {[], []}}, fn source, {:ok, {instrumented_acc, excluded_acc}} ->
+    |> Enum.reduce_while({:ok, {[], [], []}}, fn source,
+                                                 {:ok,
+                                                  {instrumented_acc, excluded_acc, skipped_acc}} ->
       case Instrumenter.instrument(source.source, source.rel, token) do
         {:ok, instrumented} ->
           if Hering.Runtime in instrumented.modules do
             # Instrumenting the hit-counter runtime itself would make its
             # hit primitive call itself; the runtime file is excluded
-            # explicitly and never instrumented.
+            # explicitly and never instrumented. The worker still compiles it
+            # uninstrumented so the runtime module is available for injected
+            # calls.
             excluded = %{
               "file" => source.rel,
               "line" => 1,
@@ -202,14 +498,21 @@ defmodule Hering.MixAdapter do
                 "Hering.Runtime is the hit counter runtime; instrumenting it would recurse"
             }
 
-            {:cont, {:ok, {instrumented_acc, [excluded | excluded_acc]}}}
+            skipped = %{
+              rel: source.rel,
+              abs: source.abs,
+              source: source.source,
+              modules: instrumented.modules
+            }
+
+            {:cont, {:ok, {instrumented_acc, [excluded | excluded_acc], [skipped | skipped_acc]}}}
           else
             instrumented =
               instrumented
               |> Map.put(:abs, source.abs)
               |> Map.put(:rel, source.rel)
 
-            {:cont, {:ok, {[instrumented | instrumented_acc], excluded_acc}}}
+            {:cont, {:ok, {[instrumented | instrumented_acc], excluded_acc, skipped_acc}}}
           end
 
         {:error, reason} ->
@@ -217,8 +520,8 @@ defmodule Hering.MixAdapter do
       end
     end)
     |> case do
-      {:ok, {instrumented, excluded}} ->
-        {:ok, Enum.reverse(instrumented), Enum.reverse(excluded)}
+      {:ok, {instrumented, excluded, skipped}} ->
+        {:ok, Enum.reverse(instrumented), Enum.reverse(excluded), Enum.reverse(skipped)}
 
       error ->
         error

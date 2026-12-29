@@ -1,13 +1,14 @@
-# Ecosystem benchmark results (WP12)
+# Ecosystem benchmark results (WP12, refreshed WP18)
 
 Recorded 2026-12-29 from the local evidence runs described in
-`docs/ECOSYSTEM_BENCHMARK.md`. Hering tree: commit
-`4ce7240be7de068572c6c689e7bda7efc4ef8d1c` (clean), containing the protocol and
-nested-module instrumentation fix from PR #15. Raw artifacts:
-`.hering/evidence/WP12/core-1.18.4-otp-27.3.4/` and
-`.hering/evidence/WP12/core-1.20.5-otp-28.5/` (gitignored). Each summary was
-generated with `--profile core --repetitions 3 --timeout 120`; both runner
-commands exited 0. Manifest pins are the seven projects in
+`docs/ECOSYSTEM_BENCHMARK.md`, refreshed after the WP18 compiler-lifecycle
+change. Hering tree: commit `ac46277fb195a9492492b00e6c6edcb7a8f329c4`
+(clean), containing WP15-WP18. Raw artifacts:
+`.hering/evidence/WP18/core-1.18.4-otp-27.3.4/` and
+`.hering/evidence/WP18/core-1.20.5-otp-28.5/` (gitignored; the earlier WP12
+artifacts remain under `.hering/evidence/WP12/`). Each summary was generated
+with `--profile core --repetitions 3 --timeout 120`; both runner commands
+exited 0. Manifest pins are the seven projects in
 `benchmarks/ecosystem/projects.json` (table in `docs/ECOSYSTEM_BENCHMARK.md`);
 only the four required (`core`) targets were measured.
 
@@ -50,14 +51,19 @@ not averages.
 All values are supported-site counts only; completeness is `unknown` because
 external macro expansion indicators exist (`use`/`import`/`require` in source)
 and explicit unsupported entries exist. They are not full-coverage claims.
-Metric kinds are separate.
+Metric kinds are separate. Relative to the WP12 refresh, the WP18
+compiler-lifecycle run keeps the same source inventory and unsupported counts;
+plug's first-repetition supported hits moved by one function/line/statement
+(1769/1798/763 instead of 1768/1797/762) while totals are unchanged, and
+Hering duration overhead dropped because the project is compiled once through
+the Mix compiler instead of normal-compile plus sequential recompile.
 
 | Target | line | statement | function | branch | condition | completeness | unsupported | excluded |
 |---|---|---|---|---|---|---|---|---|
 | decimal | 897/924 (97.08%) | 988/1021 (96.77%) | 406/417 (97.36%) | 434/460 (94.35%) | 486/554 (87.73%) | unknown | 107 | 0 |
 | jason | 520/610 (85.25%) | 523/614 (85.18%) | 245/294 (83.33%) | 76/102 (74.51%) | 36/52 (69.23%) | unknown | 127 | 0 |
 | nimble_parsec | 613/648 (94.60%) | 628/665 (94.44%) | 227/239 (94.98%) | 133/159 (83.65%) | 106/134 (79.10%) | unknown | 110 | 0 |
-| plug | 1768/1995 (88.62%) | 1797/2030 (88.52%) | 762/857 (88.91%) | 575/689 (83.45%) | 415/536 (77.43%) | unknown | 272 | 0 |
+| plug | 1769/1995 (88.67%) | 1798/2030 (88.57%) | 763/857 (89.03%) | 575/689 (83.45%) | 415/536 (77.43%) | unknown | 272 | 0 |
 
 Concrete line-hit / uncovered-decision example (seed 1000, both runtimes;
 Decimal `lib/decimal.ex:381`, `if num1.exp > num2.exp do`): the line and
@@ -147,19 +153,19 @@ raw min/median/max retained, not a global overhead percentage.
 
 | Target | baseline dur s | baseline RSS MiB | native dur s | native RSS MiB | Hering dur s | Hering RSS MiB | native dur ratio | Hering dur ratio | native RSS ratio | Hering RSS ratio |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| decimal | 4.91 (4.81–5.01) | 342.9 (312.4–354.6) | 5.87 (5.72–5.94) | 313.5 (306.4–315.2) | 17.74 (17.59–19.49) | 297.3 (275.3–300.5) | 1.19 | 3.61 | 0.91 | 0.87 |
-| jason | 1.46 (1.35–1.69) | 143.0 (143.0–148.9) | 3.36 (3.16–3.56) | 191.7 (189.2–193.4) | 5.63 (5.51–5.67) | 281.0 (279.9–284.9) | 2.31 | 3.87 | 1.34 | 1.96 |
-| nimble_parsec | 2.86 (2.76–2.87) | 306.3 (299.5–309.5) | 3.16 (3.11–3.31) | 311.2 (303.2–316.4) | 3.87 (3.76–4.93) | 313.1 (304.1–313.6) | 1.11 | 1.35 | 1.02 | 1.02 |
-| plug | 4.21 (4.06–4.27) | 199.7 (190.5–201.6) | 5.92 (5.91–6.12) | 204.1 (190.9–230.3) | 17.75 (17.65–18.30) | 199.3 (196.7–201.0) | 1.41 | 4.21 | 1.02 | 1.00 |
+| decimal | 5.01 (4.92–5.17) | 315.3 (308.0–341.7) | 5.62 (5.56–5.76) | 353.2 (309.4–353.4) | 11.63 (10.93–11.78) | 93.4 (90.1–94.1) | 1.12 | 2.32 | 1.12 | 0.30 |
+| jason | 1.40 (1.35–1.45) | 146.6 (143.7–167.1) | 3.21 (3.16–3.41) | 200.6 (193.5–203.4) | 4.51 (4.41–4.56) | 90.0 (86.3–91.6) | 2.29 | 3.21 | 1.37 | 0.61 |
+| nimble_parsec | 2.81 (2.81–2.86) | 306.4 (303.7–308.9) | 3.06 (3.01–3.11) | 308.6 (305.8–310.5) | 3.96 (3.86–4.06) | 88.0 (87.4–90.4) | 1.09 | 1.41 | 1.01 | 0.29 |
+| plug | 4.16 (4.12–4.16) | 206.3 (186.7–210.2) | 5.97 (5.91–6.07) | 210.8 (200.2–223.9) | 10.73 (10.48–10.98) | 108.1 (106.6–108.1) | 1.43 | 2.58 | 1.02 | 0.52 |
 
 ### Elixir 1.18.4 / OTP 27.3.4
 
 | Target | baseline dur s | baseline RSS MiB | native dur s | native RSS MiB | Hering dur s | Hering RSS MiB | native dur ratio | Hering dur ratio | native RSS ratio | Hering RSS ratio |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| decimal | 4.92 (4.82–5.01) | 308.8 (298.8–312.0) | 5.76 (5.51–5.77) | 314.1 (284.3–315.7) | 17.69 (16.99–17.80) | 266.5 (263.5–292.1) | 1.17 | 3.59 | 1.02 | 0.86 |
-| jason | 1.35 (1.35–1.41) | 128.7 (127.5–136.0) | 3.66 (3.61–3.71) | 249.7 (244.1–250.0) | 5.76 (5.76–5.96) | 319.4 (309.6–325.0) | 2.70 | 4.26 | 1.94 | 2.48 |
-| nimble_parsec | 2.81 (2.76–2.96) | 338.2 (330.5–360.6) | 3.16 (3.16–3.31) | 372.9 (330.0–376.7) | 3.81 (3.71–3.86) | 341.8 (332.2–342.4) | 1.13 | 1.36 | 1.10 | 1.01 |
-| plug | 4.11 (4.01–4.16) | 200.7 (188.6–200.9) | 5.77 (5.66–5.82) | 194.6 (189.4–203.3) | 17.24 (17.09–17.39) | 210.5 (200.9–211.1) | 1.40 | 4.19 | 0.97 | 1.05 |
+| decimal | 4.71 (4.62–4.81) | 309.6 (291.4–311.5) | 5.31 (5.31–5.46) | 312.1 (307.0–320.0) | 11.42 (10.82–11.58) | 98.3 (98.1–99.5) | 1.13 | 2.42 | 1.01 | 0.32 |
+| jason | 1.30 (1.26–1.30) | 134.6 (131.1–136.5) | 3.46 (3.36–3.51) | 249.2 (249.1–249.6) | 4.52 (4.36–4.56) | 90.3 (89.3–91.1) | 2.65 | 3.46 | 1.85 | 0.67 |
+| nimble_parsec | 2.96 (2.81–3.01) | 333.5 (330.0–333.7) | 3.11 (3.06–3.41) | 332.7 (331.8–337.0) | 4.11 (3.96–4.16) | 88.6 (88.1–90.9) | 1.05 | 1.39 | 1.00 | 0.27 |
+| plug | 4.06 (3.96–4.26) | 189.1 (188.9–191.3) | 5.66 (5.56–5.77) | 198.4 (192.5–206.3) | 10.63 (10.23–11.41) | 114.6 (112.8–115.3) | 1.39 | 2.62 | 1.05 | 0.61 |
 
 All measurements are from the single local container host; they indicate
 relative behavior on this corpus only, with no cross-host or production

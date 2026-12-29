@@ -27,6 +27,7 @@ defmodule Hering.Execution.Worker do
   @run_id_env "HERING_WORKER_RUN_ID"
   @stage_env "HERING_WORKER_STAGE_DIR"
   @timeout_env "HERING_WORKER_TIMEOUT_MS"
+  @original_build_env "HERING_WORKER_ORIGINAL_BUILD_PATH"
   @default_timeout_ms 900_000
   @timeout_exit_status 124
 
@@ -39,7 +40,7 @@ defmodule Hering.Execution.Worker do
     stage_dir = Path.join(cover_dir, ".hering-stage-#{run_id}")
 
     work_root = Path.join(System.tmp_dir!(), "hering-worker-#{run_id}")
-    build_dir = prepare_isolated_build(root, work_root)
+    {build_dir, original_build_dir} = prepare_isolated_build(root, work_root)
 
     File.mkdir_p!(cover_dir)
     File.rm(final_report)
@@ -51,7 +52,8 @@ defmodule Hering.Execution.Worker do
       {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
       {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
       {~c"MIX_ENV", ~c"test"},
-      {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)}
+      {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)},
+      {String.to_charlist(@original_build_env), String.to_charlist(original_build_dir)}
     ]
 
     try do
@@ -113,14 +115,15 @@ defmodule Hering.Execution.Worker do
   end
 
   defp execute_worker(args, run_id, stage_dir) do
-    Mix.Task.run("compile")
+    compile_dir = compile_mirror_dir(run_id)
 
-    case Hering.MixAdapter.instrument_project([]) do
+    case Hering.MixAdapter.instrument_worker_project(compile_dir: compile_dir) do
       {:ok, state} ->
         # The worker itself already loaded the project with its isolated build
         # path. Do not leak that controller-internal variable into user test
         # processes or nested Mix commands.
         System.delete_env("MIX_BUILD_PATH")
+        System.delete_env(@original_build_env)
 
         test_outcome =
           try do
@@ -176,6 +179,16 @@ defmodule Hering.Execution.Worker do
     end
   end
 
+  defp compile_mirror_dir(run_id) do
+    case System.get_env("MIX_BUILD_PATH") do
+      build_path when is_binary(build_path) and build_path != "" ->
+        Path.join(Path.dirname(build_path), "compile")
+
+      _ ->
+        Path.join(System.tmp_dir!(), "hering_compile_#{run_id}")
+    end
+  end
+
   defp finish_controller(exit_status, run_id, stage_dir, final_report) do
     status = read_status(stage_dir)
 
@@ -227,7 +240,7 @@ defmodule Hering.Execution.Worker do
       copy_contents!(source_build, build_dir)
     end
 
-    build_dir
+    {build_dir, source_build}
   end
 
   defp copy_contents!(source, destination) do
@@ -296,12 +309,16 @@ defmodule Hering.Execution.Worker do
     elixir = System.find_executable("elixir") || raise "elixir executable not found in PATH"
     timeout_ms = worker_timeout_ms()
 
+    required_file_args =
+      Code.required_files()
+      |> Enum.flat_map(&["-r", &1])
+
     port =
       Port.open({:spawn_executable, elixir}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        {:args, ["-S", "mix", "hering" | args]},
+        {:args, required_file_args ++ ["-S", "mix", "hering" | args]},
         {:cd, root},
         {:env, env}
       ])
