@@ -196,24 +196,23 @@ benchmark runs recorded below use the tree containing that fix (commit
 
 ## Commands and recorded evidence
 
-The refreshed evidence runs (WP18 compiler lifecycle refresh) were executed
+The refreshed evidence runs (WP25 publication-ownership refresh) were executed
 locally on 2026-12-29 under Linux x86_64 (2 vCPU, ~4 GB RAM container), Python
 3.14.9, with the Hering tree at commit
-`ac46277fb195a9492492b00e6c6edcb7a8f329c4` (clean); the original WP12 runs at
-`4ce7240be7de068572c6c689e7bda7efc4ef8d1c` remain in the WP12 evidence
-directory:
+`caec3b46134a175cb9b8367d4076cea8bface998` (clean); the earlier WP24/WP18 runs
+and WP12 runs remain in their evidence directories:
 
 ```sh
 # Elixir 1.18.4 / OTP 27.3.4
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP18/core-1.18.4-otp-27.3.4 \
+  --out .hering/evidence/WP25/core-1.18.4-otp-27.3.4 \
   --repetitions 3 --timeout 120
 
 # Elixir 1.20.5 / OTP 28.5
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP18/core-1.20.5-otp-28.5 \
+  --out .hering/evidence/WP25/core-1.20.5-otp-28.5 \
   --repetitions 3 --timeout 120
 ```
 
@@ -224,10 +223,18 @@ Both commands exited 0. Each output contains `summary.json`, `pins.json`,
 profile (extended Broadway/Ecto/Phoenix targets) was **not run** in this local
 evidence pass; those targets are manifest-pinned only and no results or
 coverage claims are made for them. This is a partial evidence scope (core
-complete on both runtime pairs, extended unmeasured) stated explicitly.
+coverage complete on both runtime pairs, extended unmeasured) stated explicitly.
+
+Relative to WP18, WP24 adds runtime admission/quiescence accounting to every
+recorded hit and WP25 adds cross-process publication ownership around each
+controller run; source inventory, supported metric counts, unsupported
+inventory and native-line comparisons are unchanged, while Hering duration
+overhead increased (details in `docs/ECOSYSTEM_BENCHMARK_RESULTS.md`). For Plug
+the produced report marks all metrics incomplete because supervised application
+processes remain alive at finalization (active-writer evidence).
 
 Local cumulative gates on the measured tree: `mix format --check-formatted`,
-`mix compile --warnings-as-errors`, `mix test` (148 tests), `mix hering`,
+`mix compile --warnings-as-errors`, `mix test` (161 tests), `mix hering`,
 `python3 harness/check.py --self-test` and `python3 harness/check.py --verify`
 exited 0 under both runtime pairs;
 `python3 -m unittest discover -s benchmarks/ecosystem -p 'test_*.py'` ran 37
