@@ -34,7 +34,7 @@
 
 - [ ] Add named regressions using independently stated expected results; run focused tests on the unmodified implementation and record actual failure. If a proposed bug cannot be reproduced, document why and stop for review before changing behavior.
 - [ ] Implement the smallest correction within the stated paths and contract; run focused tests again and record actual exit code/output.
-- [ ] Run `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix test`, `python3 harness/check.py --self-test`, `python3 harness/check.py --verify`, `mix hering` on both supported CI pairs. Re-run earlier accepted gates and the core ecosystem benchmark when instrumentation/runtime/lifecycle changes affect its results. Do not mark unavailable verification as passing.
+- [ ] Run `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix test`, `python3 harness/check.py --self-test`, `python3 harness/check.py --verify`, `mix hering` on both supported CI pairs. Re-run ordinary cumulative correctness gates. Do not run the external ecosystem benchmark per WP; full core benchmark evidence is required at WP22, not at each intermediate acceptance. For concrete compatibility risks, use local deterministic fixtures first; optionally run a bounded targeted upstream smoke test. Do not mark unavailable verification as passing.
 - [ ] Record WP ID, commit SHA, changed files, commands and exit codes, exact fixture evidence, known limitations and blockers. Commit separately; request independent acceptance.
 
 ## WP15 / P0 - Explicit completeness and fail-closed gate contract
@@ -83,7 +83,7 @@
 - [ ] Spike and document compiler-supported instrumentation options against both CI pairs. Prefer preserving Mix dependency scheduling over sequential `Code.compile_quoted` on sorted paths. Get approval for any required compiler integration contract; reject unsupported lifecycle combinations conservatively.
 - [ ] Implement the selected approach inside the isolated worker. Do not simply reorder names or blindly retry compilation; do not execute compile-time effects twice relative to equivalent baseline build semantics.
 
-**Acceptance:** All temporary projects exhibit baseline parity; dependencies excluded, source hashes taken from original source, clean repeated builds yield the same inventory, no accidental macro version mismatch. Core ecosystem benchmark evidence refreshed; unresolved fidelity differences block acceptance.
+**Acceptance:** All temporary projects exhibit baseline parity; dependencies excluded, source hashes taken from original source, clean repeated builds yield the same inventory, no accidental macro version mismatch. Local lifecycle regression evidence on both supported runtime pairs is required; external benchmark refresh is deferred to WP22. Unresolved fidelity differences block acceptance.
 
 ## WP19 / P0 - Context-aware instrumentation and hygienic injected code
 

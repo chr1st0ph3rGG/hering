@@ -11,7 +11,7 @@
 ## Common verification
 
 - [ ] Record the baseline failure for each regression, then implement the smallest correction and record the passing test.
-- [ ] Run `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix test`, `python3 harness/check.py --self-test`, `python3 harness/check.py --verify`, and `mix hering` on both supported CI runtime pairs. Re-run prior accepted gates; refresh relevant core ecosystem evidence for runtime/lifecycle changes per WP12. Missing verification is not a pass.
+- [ ] Run `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix test`, `python3 harness/check.py --self-test`, `python3 harness/check.py --verify`, and `mix hering` on both supported CI runtime pairs. Re-run prior ordinary correctness gates. Full external ecosystem benchmarking is deferred to WP22; use local deterministic fixtures, with a bounded targeted upstream smoke test only if needed for a concrete compatibility question. Missing required verification is not a pass.
 - [ ] Use independent expected counts and observable outcomes. Do not modify owner-controlled oracle expectations, silently exclude code, change schema, or weaken gates to obtain a pass.
 - [ ] Record WP ID, commit SHA, changed files, commands and exit codes, exact fixture evidence, limitations and blockers under `.hering/evidence/<WP>/`. Commit separately and request independent acceptance.
 
