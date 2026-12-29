@@ -264,4 +264,39 @@ defmodule Hering.MergeTest do
       "reason" => reason
     }
   end
+
+  test "merge preserves identical provenance and rejects provenance or config mismatch" do
+    scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+
+    shard1 =
+      report(base_sites(1, 0, 1))
+      |> Report.put_provenance(scope)
+
+    shard2 =
+      report(base_sites(0, 1, 1))
+      |> Report.put_provenance(scope)
+
+    assert {:ok, merged} = Merge.merge([shard1, shard2])
+    assert merged["provenance"] == shard1["provenance"]
+
+    wrong_config =
+      report(base_sites(1, 0, 1))
+      |> Report.put_provenance(scope,
+        instrumentation: Map.put(Report.instrumentation_identity(), "version", "999")
+      )
+
+    assert {:error, {:provenance_mismatch, "instrumentation"}} =
+             Merge.merge([shard1, wrong_config])
+
+    roots_scope = %{"mode" => "roots", "roots" => ["lib"]}
+
+    roots_shard =
+      report(base_sites(1, 0, 1))
+      |> Report.put_provenance(roots_scope)
+
+    assert {:error, {:provenance_mismatch, "scope"}} = Merge.merge([shard1, roots_shard])
+
+    no_provenance = report(base_sites(1, 0, 1))
+    assert {:error, {:provenance_mismatch, "provenance"}} = Merge.merge([shard1, no_provenance])
+  end
 end

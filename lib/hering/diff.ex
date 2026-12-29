@@ -60,7 +60,7 @@ defmodule Hering.Diff do
   @kinds ~w(line statement function branch condition)
   @decision_kinds ["branch", "condition"]
   @default_source_extensions [".ex", ".exs"]
-  @incomplete_reasons ~w(missing_changed_source unsupported_in_changed_file excluded_in_changed_file ambiguous_decision_span unsupported_binary_diff report_completeness_incomplete report_completeness_unknown)
+  @incomplete_reasons ~w(missing_changed_source unsupported_in_changed_file excluded_in_changed_file ambiguous_decision_span unsupported_binary_diff report_completeness_incomplete report_completeness_unknown missing_provenance instrumentation_mismatch snapshot_mismatch source_hash_mismatch missing_source extra_source symlink_source invalid_root invalid_report read_failed not_a_directory missing_scope_root source_verification_failed)
 
   @type result :: map()
 
@@ -75,7 +75,10 @@ defmodule Hering.Diff do
       raise ArgumentError, "unified diff must be a binary, got: #{inspect(unified_diff)}"
     end
 
-    {out_of_scope, out_of_scope_paths} = normalize_opts!(opts)
+    {out_of_scope, out_of_scope_paths, source_root, snapshot} = normalize_opts!(opts)
+
+    freshness_failures =
+      verify_target_snapshot(report, source_root, snapshot)
 
     report_paths = MapSet.new(report["files"], & &1["path"])
     sites_by_file = Enum.group_by(report["sites"], & &1["file"])
@@ -145,6 +148,7 @@ defmodule Hering.Diff do
       file_results
       |> Enum.flat_map(& &1.failures)
       |> Kernel.++(report_completeness_failures)
+      |> Kernel.++(freshness_failures)
       |> Enum.uniq()
       |> Enum.sort_by(&failure_sort_key/1)
 
@@ -183,8 +187,64 @@ defmodule Hering.Diff do
       "classifications" => classifications,
       "completeness" => completeness,
       "failures" => failures,
-      "out_of_scope_paths" => out_of_scope_paths
+      "out_of_scope_paths" => out_of_scope_paths,
+      "target_snapshot" => %{
+        "source_root" => source_root,
+        "identity" => snapshot || Report.snapshot_identity(report),
+        "verified" => freshness_failures == []
+      }
     }
+  end
+
+  defp verify_target_snapshot(report, source_root, snapshot) do
+    results =
+      []
+      |> maybe_verify_source_root(report, source_root)
+      |> maybe_verify_snapshot(report, snapshot)
+
+    Enum.map(results, fn error ->
+      %{
+        "path" => "<report>",
+        "reason" => snapshot_failure_reason(error),
+        "detail" => inspect(error)
+      }
+    end)
+  end
+
+  defp maybe_verify_source_root(results, _report, nil), do: results
+
+  defp maybe_verify_source_root(results, report, source_root) do
+    case Report.verify_sources(report, source_root) do
+      :ok -> results
+      {:error, reason} -> [reason | results]
+    end
+  end
+
+  defp maybe_verify_snapshot(results, _report, nil), do: results
+
+  defp maybe_verify_snapshot(results, report, snapshot) do
+    case Report.verify_snapshot(report, snapshot) do
+      :ok -> results
+      {:error, reason} -> [reason | results]
+    end
+  end
+
+  defp snapshot_failure_reason(error) do
+    case error do
+      :missing_provenance -> "missing_provenance"
+      {:instrumentation_mismatch, _} -> "instrumentation_mismatch"
+      {:snapshot_mismatch, _, _} -> "snapshot_mismatch"
+      {:source_hash_mismatch, _, _, _} -> "source_hash_mismatch"
+      {:missing_source, _} -> "missing_source"
+      {:extra_source, _} -> "extra_source"
+      {:symlink_source, _} -> "symlink_source"
+      {:invalid_root, _} -> "invalid_root"
+      {:invalid_report, _} -> "invalid_report"
+      {:read_failed, _, _} -> "read_failed"
+      {:not_a_directory, _} -> "not_a_directory"
+      {:missing_scope_root, _} -> "missing_scope_root"
+      _ -> "source_verification_failed"
+    end
   end
 
   defp normalize_opts!(opts) do
@@ -192,7 +252,7 @@ defmodule Hering.Diff do
       raise ArgumentError, "evaluate options must be a keyword list, got: #{inspect(opts)}"
     end
 
-    unknown = Keyword.keys(opts) -- [:out_of_scope_paths]
+    unknown = Keyword.keys(opts) -- [:out_of_scope_paths, :source_root, :snapshot]
 
     if unknown != [] do
       raise ArgumentError, "unknown evaluate/3 options: #{inspect(unknown)}"
@@ -209,7 +269,23 @@ defmodule Hering.Diff do
         validate_repo_path!(path, "out_of_scope_paths")
       end)
 
-    {MapSet.new(normalized), Enum.uniq(normalized) |> Enum.sort()}
+    source_root = Keyword.get(opts, :source_root)
+    snapshot = Keyword.get(opts, :snapshot)
+
+    unless is_nil(source_root) or (is_binary(source_root) and source_root != "") do
+      raise ArgumentError, "source_root must be a non-empty path, got: #{inspect(source_root)}"
+    end
+
+    unless is_nil(snapshot) or (is_binary(snapshot) and snapshot != "") do
+      raise ArgumentError, "snapshot must be a non-empty identity, got: #{inspect(snapshot)}"
+    end
+
+    if is_nil(source_root) and is_nil(snapshot) do
+      raise ArgumentError,
+            "evaluate requires :source_root or :snapshot identifying the target snapshot; a bare unified diff is insufficient"
+    end
+
+    {MapSet.new(normalized), Enum.uniq(normalized) |> Enum.sort(), source_root, snapshot}
   end
 
   defp summarize(changed_sites) do
@@ -229,7 +305,7 @@ defmodule Hering.Diff do
   defp failure_sort_key(failure) do
     {failure["path"], failure["reason"], failure["line"] || 0, failure["kind"] || "",
      failure["site_id"] || "", failure["column"] || 0, failure["original_reason"] || "",
-     failure["completeness"] || ""}
+     failure["completeness"] || "", failure["detail"] || ""}
   end
 
   # --- Evaluation per file ----------------------------------------------

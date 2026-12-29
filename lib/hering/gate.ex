@@ -21,6 +21,14 @@ defmodule Hering.Gate do
     * `allow_zero_denominator` - `false` (default), `true`, a list of metric
       names, or a map of metric name to boolean. Without permission a
       required or thresholded metric with zero eligible sites fails.
+    * `source_root` - optional project/source root path; when present, the
+      report is verified against the current source tree with
+      `Report.verify_sources/2` before policy evaluation.
+    * `snapshot` - optional explicit immutable snapshot identity; when present,
+      the report provenance identity must match via `Report.verify_snapshot/2`.
+    * `require_freshness` - `false` (default); when `true`, either a verified
+      `source_root` or a matching `snapshot` identity is required. Stale or
+      unverifiable reports fail closed with a `provenance` failure.
 
   The report is validated through `Hering.Report.validate!/1` before any
   threshold or policy evaluation; malformed or summary-only reports raise
@@ -52,6 +60,8 @@ defmodule Hering.Gate do
     unsupported = report["unsupported"]
     completeness = report["completeness"]
 
+    provenance_result = verify_provenance(report, policy)
+
     required = MapSet.new(policy.required ++ Map.keys(policy.thresholds))
 
     unsupported_counts =
@@ -75,6 +85,22 @@ defmodule Hering.Gate do
         {Map.put(results, metric, result), failures ++ metric_failures}
       end)
 
+    provenance_failures =
+      case provenance_result do
+        :ok ->
+          []
+
+        {:error, reason} ->
+          [
+            %{
+              "metric" => "provenance",
+              "reason" => provenance_reason(reason),
+              "detail" => inspect(reason)
+            }
+          ]
+      end
+
+    failures = failures ++ provenance_failures
     passed? = failures == []
 
     result = %{
@@ -85,7 +111,55 @@ defmodule Hering.Gate do
       "completeness" => completeness
     }
 
+    result =
+      if policy.source_root != nil or policy.snapshot != nil or policy.require_freshness do
+        Map.put(result, "provenance", %{
+          "verified" => provenance_result == :ok,
+          "failure" => if(match?({:error, _}, provenance_result), do: inspect(provenance_result))
+        })
+      else
+        result
+      end
+
     if passed?, do: {:ok, result}, else: {:error, result}
+  end
+
+  defp verify_provenance(report, policy) do
+    cond do
+      policy.source_root != nil and policy.snapshot != nil ->
+        with :ok <- Report.verify_sources(report, policy.source_root),
+             :ok <- Report.verify_snapshot(report, policy.snapshot) do
+          :ok
+        end
+
+      policy.source_root != nil ->
+        Report.verify_sources(report, policy.source_root)
+
+      policy.snapshot != nil ->
+        Report.verify_snapshot(report, policy.snapshot)
+
+      policy.require_freshness ->
+        {:error, :missing_freshness_evidence}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp provenance_reason(error) do
+    case error do
+      :missing_provenance -> "missing_provenance"
+      :missing_freshness_evidence -> "missing_freshness_evidence"
+      {:instrumentation_mismatch, _} -> "instrumentation_mismatch"
+      {:snapshot_mismatch, _, _} -> "snapshot_mismatch"
+      {:source_hash_mismatch, _, _, _} -> "source_hash_mismatch"
+      {:missing_source, _} -> "missing_source"
+      {:extra_source, _} -> "extra_source"
+      {:symlink_source, _} -> "symlink_source"
+      {:invalid_root, _} -> "invalid_root"
+      {:invalid_report, _} -> "invalid_report"
+      other -> "source_verification_failed:" <> inspect(other)
+    end
   end
 
   defp evaluate_metric(
@@ -191,13 +265,34 @@ defmodule Hering.Gate do
       raise ArgumentError, "invalid strict_unsupported: #{inspect(strict)}"
     end
 
+    source_root = Map.get(policy, "source_root")
+
+    unless is_nil(source_root) or (is_binary(source_root) and source_root != "") do
+      raise ArgumentError, "invalid source_root: #{inspect(source_root)}"
+    end
+
+    snapshot = Map.get(policy, "snapshot")
+
+    unless is_nil(snapshot) or (is_binary(snapshot) and snapshot != "") do
+      raise ArgumentError, "invalid snapshot: #{inspect(snapshot)}"
+    end
+
+    require_freshness = Map.get(policy, "require_freshness", false)
+
+    unless is_boolean(require_freshness) do
+      raise ArgumentError, "invalid require_freshness: #{inspect(require_freshness)}"
+    end
+
     validate_metric_names!(Map.keys(thresholds) ++ required, "policy")
 
     %{
       thresholds: thresholds,
       required: required,
       strict_unsupported: strict,
-      allow_zero_denominator: allow_zero
+      allow_zero_denominator: allow_zero,
+      source_root: source_root,
+      snapshot: snapshot,
+      require_freshness: require_freshness
     }
   end
 

@@ -162,6 +162,12 @@ defmodule Hering.MixAdapter do
 
           completeness = Map.get(state, :completeness, default_adapter_completeness())
 
+          scope =
+            Map.get(state, :scope, %{
+              "mode" => "files",
+              "files" => Enum.map(state.files, & &1["path"])
+            })
+
           report =
             Report.build(
               state.files,
@@ -170,6 +176,7 @@ defmodule Hering.MixAdapter do
               Map.get(state, :excluded, []),
               completeness
             )
+            |> Report.put_provenance(scope)
             |> mark_quiescence_incomplete(meta)
 
           output = Keyword.get(opts, :output, "cover")
@@ -200,6 +207,7 @@ defmodule Hering.MixAdapter do
 
   defp prepare_project(config) do
     with {:ok, sources} <- collect_sources(config),
+         {:ok, scope} <- provenance_scope(config),
          token = Runtime.new_token(),
          module_index = Context.index_sources(Enum.map(sources, & &1.source)),
          {:ok, instrumented, excluded, skipped} <-
@@ -211,8 +219,26 @@ defmodule Hering.MixAdapter do
          instrumented: instrumented,
          uninstrumented: uninstrumented,
          excluded: excluded,
-         token: token
+         token: token,
+         scope: scope
        }}
+    end
+  end
+
+  defp provenance_scope(config) do
+    roots =
+      config[:elixirc_paths] || ["lib"]
+
+    roots =
+      roots
+      |> Enum.map(&Path.relative_to_cwd(Path.expand(&1)))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    if Enum.any?(roots, &(Path.type(&1) != :relative or String.starts_with?(&1, ".."))) do
+      {:error, {:unsupported_scope_root, roots}}
+    else
+      {:ok, %{"mode" => "roots", "roots" => roots, "extensions" => [".ex"], "exclusions" => []}}
     end
   end
 
@@ -259,6 +285,7 @@ defmodule Hering.MixAdapter do
       unsupported: Enum.flat_map(prepared.instrumented, & &1.unsupported),
       files: Enum.map(prepared.sources, & &1.file_entry),
       excluded: prepared.excluded,
+      scope: prepared.scope,
       completeness: aggregate_completeness(prepared.instrumented, prepared.excluded)
     }
   end

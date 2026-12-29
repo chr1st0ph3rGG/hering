@@ -16,8 +16,16 @@ threshold as exact rationals.
    ```
 
    The report contains `files` (path, sha256), `sites` (id, file, line, column,
-   kind, outcome, hits), `unsupported`, `excluded`, `summary` and
-   `completeness` (per-metric `complete` / `incomplete` / `unknown`).
+   kind, outcome, hits), `unsupported`, `excluded`, `summary`,
+   `completeness` (per-metric `complete` / `incomplete` / `unknown`) and
+   `provenance`. Provenance binds the source manifest, accepted instrumentation
+   identity (`Report.instrumentation_identity/0`), normalized scope and a
+   deterministic snapshot digest/identity over all three. Freshness can be
+   verified against a current root with `Report.verify_sources(report, root)`
+   or an explicit immutable snapshot identity with
+   `Report.verify_snapshot(report, identity)`; fresh reports pass, while
+   missing provenance, modified/added/removed sources, different target trees,
+   wrong config, symlink sources and invalid roots fail closed.
    Unsupported or excluded locations are always listed explicitly; unsupported
    metrics are never promoted to supported and never get an invented
    denominator. `Report.build/4` uses conservative completeness
@@ -59,19 +67,28 @@ threshold as exact rationals.
 3. Evaluate a gate:
 
    ```sh
-   mix hering.gate --report cover/hering.json \
+   mix hering.gate --report cover/hering.json --source-root "$PWD" \
      --min-line 95 --min-statement 95 --min-function 95 \
      --min-branch 95 --min-condition 95 \
      --allow-zero --json cover/gate.json
    ```
+
+   Strict freshness requires either `--source-root DIR` (verify the report
+   source manifest and hashes against the current tree with
+   `Report.verify_sources/2`) or `--snapshot ID` (verify the explicit immutable
+   snapshot identity with `Report.verify_snapshot/2`). Both may be supplied.
+   Omitting both is a usage error (exit `1`); stale, modified, extra/missing,
+   symlink or unverifiable reports fail closed as a gate failure (exit `3`)
+   with a `provenance` failure and no PASSED line. The API equivalents are the
+   `source_root`, `snapshot` and `require_freshness` fields in the Gate policy.
 
    Exit codes are distinct:
 
    | Code | Meaning |
    |------|---------|
    | `0` | gate passed |
-   | `3` | gate failed (threshold, incomplete required metric, unsupported coverage in a required metric, or zero denominator without permission) |
-   | other non-zero | usage error, unreadable report, invalid JSON or report/site inconsistency |
+   | `3` | gate failed (threshold, incomplete required metric, unsupported coverage in a required metric, zero denominator without permission, or stale/unverifiable provenance) |
+   | other non-zero | usage error (including missing `--source-root`/`--snapshot`), unreadable report, invalid JSON or report/site inconsistency |
 
    `--json PATH` writes the machine-readable result:
 
@@ -154,11 +171,19 @@ cannot be disproved by validating JSON alone.
      `unknown`, and only all-`complete` shards yield `complete`. Mismatched
      file sets, source hashes, site inventories or `unsupported`/`excluded`
      metadata are rejected with explicit error terms; malformed, missing or
-     contradicted completeness metadata is rejected too. Merge output is
-     independent of shard order and drops the adapter-only `result` key.
+     contradicted completeness metadata is rejected too. Provenance is
+     preserved when all shards agree and mismatched provenance/config/scope or
+     mixed presence (`{:provenance_mismatch, field}`) is rejected even when
+     site IDs match. Merge output is independent of shard order and drops the
+     adapter-only `result` key.
    - `Hering.Diff.evaluate/2` and `evaluate/3` (options:
-     `out_of_scope_paths: [binary()]`, exact normalized project-relative
-     paths) validate the report with `Report.validate!/1` before parsing the
+     `out_of_scope_paths: [binary()]`, `source_root: path`, `snapshot: id`)
+     require a target snapshot identity: pass `source_root: DIR` to verify the
+     report against the target tree or `snapshot: identity` to match the
+     explicit immutable snapshot identity; a bare unified diff without either
+     is rejected (`ArgumentError`), and stale/unverifiable provenance yields
+     `incomplete` with a `<report>` failure. They validate the report with
+     `Report.validate!/1` before parsing the
      diff, parse git or plain unified diffs with strict hunk-count and path
      validation, and apply a fixed 100% threshold to eligible changed sites on
      added (`+`) lines. Removed (`-`) lines are never counted. Malformed,
@@ -217,9 +242,9 @@ cannot be disproved by validating JSON alone.
      `"incomplete"` is always a blocker and `"failed"` is a coverage failure.
      `complete: true` only means no identified incompleteness under this
      declared report-relative policy; it is not proof of all source semantics.
-     Exact decision spans and post-image hash/source-freshness verification
-     remain future work (evaluate/2 cannot prove source freshness or detect
-     unreported macros/parse transforms from the diff and report alone).
+     Source freshness is proven by report provenance verified against the
+     target source root or explicit snapshot identity; a bare unified diff
+     alone never proves freshness.
 
 5. Strict execution: `Hering.Session.start_fixture/2` and `start_source/3`
    accept `strict: true`, which returns `{:error, {:unsupported, entries}}`
