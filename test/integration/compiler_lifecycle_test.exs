@@ -429,9 +429,10 @@ defmodule Hering.CompilerLifecycleTest do
            {:ok, app_dir: app_dir, fixture: fixture}
          end
 
-         test "app dir points at the project test build", ctx do
+         test "app dir points at the real project build, not the worker copy", ctx do
            assert HeringLifecycleAppDir.Value.path() == ctx.app_dir
-           assert String.ends_with?(ctx.app_dir, "_build/test/lib/hering_lifecycle_appdir")
+           assert String.ends_with?(ctx.app_dir, "/lib/hering_lifecycle_appdir")
+           refute String.contains?(ctx.app_dir, "hering-worker-")
            assert Path.dirname(ctx.fixture) == ctx.app_dir
            assert File.exists?(ctx.fixture)
          end
@@ -444,7 +445,14 @@ defmodule Hering.CompilerLifecycleTest do
 
     {baseline_out, baseline_status} = run(dir, "mix", ["test"])
     assert baseline_status == 0, baseline_out
-    assert File.dir?(Path.join(dir, "_build/test/lib/hering_lifecycle_appdir"))
+
+    build_root =
+      case System.get_env("MIX_BUILD_PATH") do
+        path when is_binary(path) and path != "" -> Path.expand(path)
+        _ -> Path.join(dir, "_build/test")
+      end
+
+    assert File.dir?(Path.join(build_root, "lib/hering_lifecycle_appdir"))
 
     # Warm build remains present for the instrumented worker; the build copy
     # must not change Application.app_dir semantics.
