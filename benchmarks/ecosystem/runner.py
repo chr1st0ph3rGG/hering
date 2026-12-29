@@ -39,6 +39,7 @@ MODES = ("baseline", "native", "hering")
 REQUIRED_IDS = ("jason", "decimal", "plug", "nimble_parsec")
 SMOKE_TARGET_ID = "jason"
 SEED_BASE = 1000
+PROGRESS_INTERVAL_SECONDS = 15.0
 GENERATED_DIRS = {".git", "_build", "deps", "cover", "_gleam_artifacts"}
 HEX64 = re.compile(r"^[0-9a-f]{40}$")
 HEX64_SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -322,6 +323,10 @@ def detect_runtime(env: Dict[str, str], manifest: Optional[Dict[str, Any]] = Non
     return detected
 
 
+def _progress(message: str) -> None:
+    print(f"[hering-bench] {message}", file=sys.stderr, flush=True)
+
+
 def run_process(
     cmd: List[str],
     cwd: Path,
@@ -331,6 +336,7 @@ def run_process(
     stderr_path: Path,
 ) -> Dict[str, Any]:
     """Run a command in its own session, capture logs and per-child rusage."""
+    _progress(f"START {stdout_path} (timeout={timeout:g}s)")
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     stderr_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -348,6 +354,7 @@ def run_process(
             except BaseException:
                 os._exit(127)
         deadline = time.monotonic() + timeout
+        next_progress = started + PROGRESS_INTERVAL_SECONDS
         timed_out = False
         while True:
             try:
@@ -357,8 +364,10 @@ def run_process(
                 break
             if waited_pid == pid:
                 break
-            if time.monotonic() > deadline:
+            now = time.monotonic()
+            if now > deadline:
                 timed_out = True
+                _progress(f"TIMEOUT {stdout_path} after {now - started:.1f}s; terminating process group")
                 try:
                     os.killpg(pid, signal.SIGKILL)
                 except ProcessLookupError:
@@ -369,6 +378,9 @@ def run_process(
                     status = 9
                     rusage = None
                 break
+            if now >= next_progress:
+                _progress(f"RUNNING {stdout_path} elapsed={now - started:.1f}s")
+                next_progress = now + PROGRESS_INTERVAL_SECONDS
             time.sleep(0.05)
     duration = time.monotonic() - started
     if os.WIFEXITED(status):
@@ -377,6 +389,7 @@ def run_process(
         exit_code = -os.WTERMSIG(status)
     else:
         exit_code = -1
+    _progress(f"DONE {stdout_path} elapsed={duration:.1f}s exit={exit_code} timed_out={timed_out}")
     rss_bytes = None
     if rusage is not None:
         # Linux ru_maxrss is in KiB.
@@ -1187,14 +1200,19 @@ def run_benchmark(
         print(json.dumps(plan, indent=2, sort_keys=True))
         return 0
 
+    started = time.monotonic()
     out_dir = Path(plan["out_dir"])
+    total_cases = len(plan["targets"]) * repetitions * len(MODES)
+    _progress(f"profile={profile} targets={len(plan['targets'])} repetitions={repetitions} cases={total_cases} out={out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     _write_json(out_dir / "manifest.copy.json", manifest)
 
     work_root = Path(tempfile.mkdtemp(prefix="hering-bench-"))
     env = sanitized_env(work_root)
     try:
+        _progress("Detecting Elixir/OTP runtime")
         runtime = detect_runtime(env, manifest)
+        _progress(f"Runtime: Elixir {runtime['elixir']} / OTP {runtime['otp_release']}")
         _write_json(out_dir / "runtime.json", runtime)
         _install_hex(env, out_dir, timeout)
         hering_pins = _hering_pins()
@@ -1211,6 +1229,7 @@ def run_benchmark(
         all_records: List[Dict[str, Any]] = []
 
         for target_index, target in enumerate(targets):
+            _progress(f"Target {target_index + 1}/{len(targets)}: {target['id']} (preparing)")
             ctx = TargetContext(
                 target=target,
                 work_root=work_root,
@@ -1223,6 +1242,7 @@ def run_benchmark(
                 prepare_target(ctx)
             except Exception as exc:
                 detail = f"{type(exc).__name__}: {exc}"
+                _progress(f"Target setup failed: {target['id']}: {detail}")
                 _write_json(
                     ctx.target_out / "setup_failure.json",
                     {"error": detail, "traceback": traceback.format_exc(), "logs": ctx.setup_logs},
@@ -1255,7 +1275,11 @@ def run_benchmark(
                 rotation = (rep + target_index) % len(modes)
                 modes = modes[rotation:] + modes[:rotation]
                 rep_records = []
-                for mode in modes:
+                for mode_index, mode in enumerate(modes):
+                    case_number = (target_index * repetitions + rep) * len(MODES) + mode_index + 1
+                    case_label = f"[{case_number}/{total_cases}] {target['id']} | {mode} | seed={seed}"
+                    case_started = time.monotonic()
+                    _progress(f"{case_label} preparing isolated copy")
                     case_dir = work_root / "runs" / target["id"] / f"rep-{rep}" / mode
                     try:
                         record = execute_case(ctx, mode, seed, case_dir)
@@ -1279,6 +1303,7 @@ def run_benchmark(
                     finally:
                         if case_dir.exists():
                             shutil.rmtree(case_dir, ignore_errors=True)
+                    _progress(f"{case_label} result={record['status']} elapsed={time.monotonic() - case_started:.1f}s")
                     rep_records.append(record)
 
                 apply_parity(rep_records)
@@ -1326,13 +1351,14 @@ def run_benchmark(
             }
         )
         _write_json(out_dir / "summary.json", summary)
-        print(f"benchmark summary written: {out_dir / 'summary.json'}")
+        print(f"benchmark summary written: {out_dir / 'summary.json'}", flush=True)
         return 0
     finally:
         if keep_workdir:
-            print(f"work directory kept: {work_root}", file=sys.stderr)
+            print(f"work directory kept: {work_root}", file=sys.stderr, flush=True)
         else:
             shutil.rmtree(work_root, ignore_errors=True)
+        _progress(f"Benchmark finished (wall time including cleanup: {time.monotonic() - started:.1f}s)")
 
 
 def cli(argv: Optional[List[str]] = None) -> int:

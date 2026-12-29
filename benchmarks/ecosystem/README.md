@@ -74,6 +74,17 @@ credentials. Exit code 2 means manifest/setup usage error; benchmark results
 (including failed targets, timeouts and invalid reports) are recorded as
 results, never as silent successes.
 
+## Live progress and logs
+
+Real benchmark runs write flushed status messages to stderr independently of
+whether the subprocess produces output. The console identifies the profile,
+target, mode, seed, current command log path, elapsed time, exit status, and
+timeout. Silent subprocesses emit a heartbeat every 15 seconds. Raw stdout
+and stderr remain in their original files, so progress output does not change
+captured tool output or test evidence. The final message includes total wall
+time including cleanup; the per-command timeout is not a total-run deadline.
+Dry-run stdout remains JSON and launches no subprocesses.
+
 ## Result semantics
 
 - Each target/runtime emits every mode/repetition. Only `status: ok` runs are

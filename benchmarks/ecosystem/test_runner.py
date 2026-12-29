@@ -1,8 +1,10 @@
 import copy
 import json
+import os
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -370,6 +372,42 @@ class ClassificationTests(unittest.TestCase):
         ]
         runner.mark_repeated_disagreement(records)
         self.assertEqual([r["classification"] for r in records], ["ok", "ok"])
+
+
+class ProcessProgressTests(unittest.TestCase):
+    def test_silent_command_emits_periodic_progress_and_keeps_raw_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            progress = StringIO()
+            with redirect_stderr(progress), mock.patch.object(
+                runner, "PROGRESS_INTERVAL_SECONDS", 0.05, create=True
+            ):
+                result = runner.run_process(
+                    [sys.executable, "-c", "import time; time.sleep(0.35); print('child output')"],
+                    root, dict(os.environ), 5, root / "phase.stdout.log", root / "phase.stderr.log",
+                )
+            self.assertEqual(result["exit_code"], 0)
+            self.assertIn("START", progress.getvalue())
+            self.assertIn("RUNNING", progress.getvalue())
+            self.assertIn("DONE", progress.getvalue())
+            self.assertIn("phase.stdout.log", progress.getvalue())
+            self.assertEqual((root / "phase.stdout.log").read_text().strip(), "child output")
+            self.assertEqual((root / "phase.stderr.log").read_text(), "")
+
+    def test_timeout_emits_visible_phase_and_nonzero_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            progress = StringIO()
+            with redirect_stderr(progress):
+                result = runner.run_process(
+                    [sys.executable, "-c", "import time; time.sleep(10)"],
+                    root, dict(os.environ), 0.3,
+                    root / "hang.stdout.log", root / "hang.stderr.log",
+                )
+            self.assertTrue(result["timed_out"])
+            self.assertNotEqual(result["exit_code"], 0)
+            self.assertIn("TIMEOUT", progress.getvalue())
+            self.assertIn("hang.stdout.log", progress.getvalue())
 
 
 class UtilityTests(unittest.TestCase):
