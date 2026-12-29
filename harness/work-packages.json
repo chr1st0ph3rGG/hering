@@ -282,11 +282,13 @@
         "WP18",
         "WP19",
         "WP20",
-        "WP21"
+        "WP21",
+        "WP24",
+        "WP25"
       ],
       "paths": "test/integration/; test/hering/; benchmarks/ecosystem/; .github/workflows/ci.yml; docs/SUPPORT.md; docs/AGENT_INTEGRATION.md; owner-reviewed oracle additions only",
       "interfaces": "Cumulative CI and independent release evidence; no publish or self-approval",
-      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP22. Negative controls detect missing inventory, unknown completeness, tail-call degradation, same-token race, worker failure and stale report; original oracle unchanged; both CI runtime pairs, core ecosystem benchmark raw artifacts, exact commit and runtime traceability; independent acceptance of all P0 WPs, no unresolved fidelity failures.",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP22. Negative controls detect missing inventory, unknown completeness, tail-call degradation, same-token race, worker failure and stale report; original oracle unchanged; both CI runtime pairs, core ecosystem benchmark raw artifacts, exact commit and runtime traceability; independent acceptance of all P0 WPs, no unresolved fidelity failures. Independently accept WP24 and WP25 runtime/worker follow-ups before release evidence acceptance.",
       "status": "ready_for_implementation_when_dependencies_accepted"
     },
     {
@@ -299,6 +301,31 @@
       "paths": "lib/hering/instrumenter.ex; lib/hering/session.ex; lib/hering/mix_adapter.ex; lib/hering/report.ex; lib/hering/merge.ex; test/hering/report_test.exs; test/hering/merge_test.exs; test/hering/instrumenter_test.exs",
       "interfaces": "Preserve public API, report schema and deterministic IDs; shared finalizer and canonical validation",
       "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-correctness-hardening.md WP23. Fixture/worker same data produce identical canonical sites, line sums and summary; merge rejects canonical invalid metadata and stays order independent; extract duplicate line-hit logic; split responsibilities only where helpful; no unrelated behavioral changes.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP24",
+      "priority": "P0",
+      "title": "Integrate runtime close and evidence finalization",
+      "depends": [
+        "WP16",
+        "WP17"
+      ],
+      "paths": "lib/hering/runtime.ex; lib/hering/runtime/registry.ex (if needed); lib/hering/session.ex; lib/hering/mix_adapter.ex; lib/hering/execution/worker.ex (if needed); test/hering/runtime_test.exs; test/hering/fidelity_test.exs; test/integration/mix_test.exs; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Preserve Session/MixAdapter interfaces and schema-v1; Runtime.close(run) -> {:ok, counts} | {:error, reason} is authoritative finalization; snapshot/1 is diagnostic",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-runtime-worker-followups.md WP24. Both real report paths consume finalized counts exactly once; independently expected 20000 joined hits; deterministic invalidation/registry-loss/late-writer regressions; define quiescence/admitted-hit boundary and fail closed for unverifiable writers; no stale snapshot fallback, invented zero counts, valid-looking report on failed close or user exceptions solely from late hits; preserve original oracle and exit semantics.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP25",
+      "priority": "P0",
+      "title": "Same-project report publication ownership",
+      "depends": [
+        "WP17"
+      ],
+      "paths": "lib/hering/execution/worker.ex; lib/mix/tasks/hering.ex (if needed); test/integration/isolation_test.exs; test/integration/mix_test.exs (if needed); docs/AGENT_INTEGRATION.md",
+      "interfaces": "Preserve mix hering and default cover/hering.json; cross-process exclusive publication ownership; same-target contender fails explicitly with nonzero conflict status without mutation",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-runtime-worker-followups.md WP25. Real separate OS BEAM controllers sharing one project directory cannot delete, overwrite or publish each other's report or stage; ownership spans pre-run stale cleanup through publication and cleanup; deterministic barrier tests for conflicts, failing tests, timeout and controller crash; subsequent run recovers safely, no stale lock or orphan publisher; separate-project parallel runs still pass; existing report/exit semantics preserved.",
       "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
