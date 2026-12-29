@@ -35,6 +35,7 @@ defmodule Hering.Gate do
     policy = normalize_policy(policy)
     summary = fetch_summary!(report)
     unsupported = fetch_unsupported!(report)
+    validate_summary_against_sites!(report, summary)
 
     required = MapSet.new(policy.required ++ Map.keys(policy.thresholds))
 
@@ -195,6 +196,103 @@ defmodule Hering.Gate do
       other ->
         raise ArgumentError, "report unsupported must be a list, got: #{inspect(other)}"
     end
+  end
+
+  # When the report carries its canonical site inventory, the derived summary
+  # must agree with it. This kills reports with a fabricated denominator or
+  # altered hit totals before any threshold comparison runs.
+  defp validate_summary_against_sites!(report, summary) do
+    case Map.fetch(report, "sites") do
+      {:ok, sites} when is_list(sites) ->
+        computed = summarize_sites!(sites)
+
+        Enum.each(summary, fn {metric, entry} ->
+          case Map.fetch(computed, metric) do
+            {:ok, expected} ->
+              validate_summary_entry!(metric, entry, expected)
+
+            :error ->
+              raise ArgumentError,
+                    "report summary contains unknown metric #{inspect(metric)}"
+          end
+        end)
+
+        Enum.each(computed, fn {metric, expected} ->
+          if expected["total"] > 0 and not Map.has_key?(summary, metric) do
+            raise ArgumentError,
+                  "report summary is missing metric #{inspect(metric)} present in sites"
+          end
+        end)
+
+      _other ->
+        :ok
+    end
+  end
+
+  defp validate_summary_entry!(metric, entry, expected) when is_map(entry) do
+    covered = Map.get(entry, "covered")
+    total = Map.get(entry, "total")
+
+    unless covered == expected["covered"] and total == expected["total"] do
+      raise ArgumentError,
+            "report summary for #{metric} is inconsistent with sites: " <>
+              "summary=#{inspect(entry)}, sites=#{inspect(expected)}"
+    end
+
+    case Map.fetch(entry, "percent") do
+      {:ok, percent} ->
+        expected_percent = expected["percent"]
+
+        same? =
+          cond do
+            is_nil(percent) or is_nil(expected_percent) ->
+              is_nil(percent) and is_nil(expected_percent)
+
+            is_number(percent) and is_number(expected_percent) ->
+              abs(percent - expected_percent) < 1.0e-9
+
+            true ->
+              false
+          end
+
+        unless same? do
+          raise ArgumentError,
+                "report summary percent for #{metric} is inconsistent with sites"
+        end
+
+      :error ->
+        :ok
+    end
+  end
+
+  defp validate_summary_entry!(metric, entry, _expected) do
+    raise ArgumentError, "invalid summary entry for #{metric}: #{inspect(entry)}"
+  end
+
+  defp summarize_sites!(sites) do
+    counts =
+      Enum.reduce(sites, Map.new(@metric_kinds, &{&1, {0, 0}}), fn site, acc ->
+        case site do
+          %{"kind" => kind, "hits" => hits}
+          when is_binary(kind) and is_integer(hits) and hits >= 0 ->
+            unless kind in @metric_kinds do
+              raise ArgumentError, "invalid site kind in report sites: #{inspect(kind)}"
+            end
+
+            {covered, total} = Map.fetch!(acc, kind)
+            covered = if hits > 0, do: covered + 1, else: covered
+            Map.put(acc, kind, {covered, total + 1})
+
+          other ->
+            raise ArgumentError, "invalid site entry in report: #{inspect(other)}"
+        end
+      end)
+
+    Map.new(@metric_kinds, fn kind ->
+      {covered, total} = Map.fetch!(counts, kind)
+      percent = if total == 0, do: nil, else: covered * 100 / total
+      {kind, %{"covered" => covered, "total" => total, "percent" => percent}}
+    end)
   end
 
   defp normalize_policy(policy) when is_list(policy) do
