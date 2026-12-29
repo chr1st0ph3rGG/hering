@@ -42,6 +42,7 @@ defmodule Hering.GateTest do
       end)
 
     Report.build([@demo_file], sites, unsupported, [], completeness)
+    |> Report.put_provenance(%{"mode" => "files", "files" => [@demo_file["path"]]})
   end
 
   defp below_boundary_report do
@@ -484,6 +485,8 @@ defmodule Hering.GateTest do
       :ok = Report.write(report, report_path)
 
       passing_flags = [
+        "--snapshot",
+        Report.snapshot_identity(report),
         "--min-line",
         "40",
         "--min-statement",
@@ -514,6 +517,8 @@ defmodule Hering.GateTest do
 
       failing_flags =
         [
+          "--snapshot",
+          Report.snapshot_identity(report),
           "--min-line",
           "40",
           "--min-statement",
@@ -535,7 +540,9 @@ defmodule Hering.GateTest do
       assert status == 1
       assert output =~ "usage:"
 
-      {output, status} = mix_gate(["--report", tmp_path("missing.json")])
+      {output, status} =
+        mix_gate(["--report", tmp_path("missing.json"), "--snapshot", "missing"])
+
       assert status == 1
       assert output =~ "could not read report"
     end
@@ -562,7 +569,15 @@ defmodule Hering.GateTest do
         json_out = tmp_path("gate_#{index}.json")
         File.write!(json_out, JSON.encode!(%{"passed" => true}))
 
-        {output, status} = mix_gate(["--report", report_path, "--json", json_out])
+        {output, status} =
+          mix_gate([
+            "--report",
+            report_path,
+            "--json",
+            json_out,
+            "--snapshot",
+            Report.snapshot_identity(report)
+          ])
 
         assert status == 1, "mutant #{index}: #{output}"
         refute output =~ "Hering gate PASSED"
@@ -839,7 +854,16 @@ defmodule Hering.GateTest do
 
       path = tmp_path("unknown.json")
       :ok = Report.write(unknown, path)
-      {output, status} = mix_gate(["--report", path, "--min-branch", "95"])
+
+      {output, status} =
+        mix_gate([
+          "--report",
+          path,
+          "--min-branch",
+          "95",
+          "--snapshot",
+          Report.snapshot_identity(unknown)
+        ])
 
       assert status == 3, output
       assert output =~ "Hering gate FAILED"
@@ -869,5 +893,195 @@ defmodule Hering.GateTest do
         end
       end
     end
+  end
+
+  describe "provenance and freshness verification" do
+    @fresh_source "defmodule Demo do\n  def run, do: :ok\nend\n"
+    @complete Map.new(~w(line statement function branch condition), &{&1, "complete"})
+
+    test "fresh report verifies against source root and explicit snapshot identity" do
+      {root, report} = fresh_fixture("files")
+
+      assert Report.verify_sources(report, root) == :ok
+      assert Report.verify_snapshot(report, Report.snapshot_identity(report)) == :ok
+      assert Report.validate!(report) == report
+
+      policy = %{
+        thresholds: %{"branch" => 95},
+        required: ["branch"],
+        source_root: root,
+        allow_zero_denominator: true,
+        strict_unsupported: false
+      }
+
+      assert {:ok, result} = Gate.evaluate(report, policy)
+      assert result["provenance"]["verified"] == true
+
+      assert {:ok, snap_result} =
+               Gate.evaluate(report, %{
+                 thresholds: %{"branch" => 95},
+                 required: ["branch"],
+                 snapshot: Report.snapshot_identity(report),
+                 allow_zero_denominator: true,
+                 strict_unsupported: false
+               })
+
+      assert snap_result["passed"] == true
+    end
+
+    test "modified, added, removed and different-target sources fail closed" do
+      {root, report} = fresh_fixture("roots")
+
+      File.write!(
+        Path.join(root, "lib/demo.ex"),
+        "defmodule Demo do\n  def run, do: :changed\nend\n"
+      )
+
+      assert {:error, {:source_hash_mismatch, "lib/demo.ex", _, _}} =
+               Report.verify_sources(report, root)
+
+      File.write!(Path.join(root, "lib/demo.ex"), @fresh_source)
+      File.write!(Path.join(root, "lib/extra.ex"), "defmodule Extra do\nend\n")
+
+      assert {:error, {:extra_source, "lib/extra.ex"}} = Report.verify_sources(report, root)
+
+      File.rm!(Path.join(root, "lib/extra.ex"))
+      File.rm!(Path.join(root, "lib/demo.ex"))
+
+      assert {:error, {:missing_source, "lib/demo.ex"}} = Report.verify_sources(report, root)
+
+      {other_root, _} = fresh_fixture("roots")
+
+      File.write!(
+        Path.join(other_root, "lib/demo.ex"),
+        "defmodule Demo do\n  def run, do: :other\nend\n"
+      )
+
+      assert {:error, {:source_hash_mismatch, "lib/demo.ex", _, _}} =
+               Report.verify_sources(report, other_root)
+
+      assert {:error, result} =
+               Gate.evaluate(report, %{
+                 thresholds: %{},
+                 required: [],
+                 source_root: other_root,
+                 strict_unsupported: false
+               })
+
+      assert Enum.any?(result["failures"], &(&1["metric"] == "provenance"))
+      assert result["provenance"]["verified"] == false
+    end
+
+    test "unverifiable report, wrong config and symlink sources fail closed" do
+      {root, report} = fresh_fixture("files")
+      no_provenance = Map.delete(report, "provenance")
+
+      assert {:error, :missing_provenance} = Report.verify_sources(no_provenance, root)
+      assert {:error, :missing_provenance} = Report.verify_snapshot(no_provenance, "x")
+
+      assert {:error, result} =
+               Gate.evaluate(report, %{
+                 thresholds: %{},
+                 required: [],
+                 require_freshness: true,
+                 strict_unsupported: false
+               })
+
+      assert result["failures"] |> Enum.any?(&(&1["reason"] == "missing_freshness_evidence"))
+
+      wrong_config =
+        Report.put_provenance(
+          Map.delete(report, "provenance"),
+          %{"mode" => "files", "files" => ["lib/demo.ex"]},
+          instrumentation: Map.put(Report.instrumentation_identity(), "version", "999")
+        )
+
+      assert {:error, {:instrumentation_mismatch, _}} = Report.verify_sources(wrong_config, root)
+
+      outside =
+        Path.join(System.tmp_dir!(), "hering_outside_#{System.unique_integer([:positive])}.ex")
+
+      File.write!(outside, "defmodule Outside do\nend\n")
+      on_exit(fn -> File.rm(outside) end)
+      File.ln_s!(outside, Path.join(root, "lib/link.ex"))
+      roots_report = fresh_fixture("roots") |> elem(1)
+
+      assert {:error, {:symlink_source, "lib/link.ex"}} =
+               Report.verify_sources(roots_report, root)
+
+      link_root =
+        Path.join(System.tmp_dir!(), "hering_rootlink_#{System.unique_integer([:positive])}")
+
+      File.ln_s!(root, link_root)
+      on_exit(fn -> File.rm(link_root) end)
+
+      assert {:error, {:invalid_root, :symlink}} = Report.verify_sources(report, link_root)
+
+      assert {:error, {:invalid_root, :not_a_directory}} =
+               Report.verify_sources(report, Path.join(root, "lib/demo.ex"))
+
+      assert {:error, {:invalid_root, :enoent}} =
+               Report.verify_sources(report, Path.join(root, "missing"))
+    end
+
+    test "cli verifies stale reports with exit 3 and requires source evidence" do
+      {root, report} = fresh_fixture("files")
+      path = tmp_path("fresh_report.json")
+      :ok = Report.write(report, path)
+
+      flags = [
+        "--min-line",
+        "0",
+        "--min-statement",
+        "0",
+        "--min-function",
+        "0",
+        "--min-branch",
+        "0",
+        "--min-condition",
+        "0",
+        "--allow-zero"
+      ]
+
+      {output, status} = mix_gate(["--report", path, "--source-root", root | flags])
+      assert status == 0, output
+      assert output =~ "Hering gate PASSED"
+
+      File.write!(
+        Path.join(root, "lib/demo.ex"),
+        "defmodule Demo do\n  def run, do: :stale\nend\n"
+      )
+
+      {stale_output, stale_status} = mix_gate(["--report", path, "--source-root", root | flags])
+      assert stale_status == 3, stale_output
+      assert stale_output =~ "Hering gate FAILED"
+      assert stale_output =~ "source_hash_mismatch" or stale_output =~ "provenance"
+
+      {usage_output, usage_status} = mix_gate(["--report", path | flags])
+      assert usage_status == 1
+      assert usage_output =~ "usage:"
+    end
+  end
+
+  defp fresh_fixture(mode) do
+    root =
+      Path.join(System.tmp_dir!(), "hering_fresh_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(root, "lib"))
+    File.write!(Path.join(root, "lib/demo.ex"), @fresh_source)
+    on_exit(fn -> File.rm_rf!(root) end)
+    files = [Report.file("lib/demo.ex", @fresh_source)]
+
+    scope =
+      case mode do
+        "files" -> %{"mode" => "files", "files" => ["lib/demo.ex"]}
+        "roots" -> %{"mode" => "roots", "roots" => ["lib"]}
+      end
+
+    report =
+      Report.build(files, [], [], [], @complete)
+      |> Report.put_provenance(scope)
+
+    {root, report}
   end
 end

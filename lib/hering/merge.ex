@@ -31,9 +31,18 @@ defmodule Hering.Merge do
              {:ok, sites} <- merge_sites(reports),
              {:ok, unsupported} <- merge_locations(reports, "unsupported"),
              {:ok, excluded} <- merge_locations(reports, "excluded"),
-             {:ok, completeness} <- merge_completeness(reports) do
+             {:ok, completeness} <- merge_completeness(reports),
+             {:ok, provenance} <- merge_provenance(reports) do
           try do
-            {:ok, Report.build(files, sites, unsupported, excluded, completeness)}
+            report = Report.build(files, sites, unsupported, excluded, completeness)
+
+            report =
+              case provenance do
+                nil -> report
+                prov -> Report.put_provenance(report, prov["scope"])
+              end
+
+            {:ok, report}
           rescue
             exception in ArgumentError ->
               {:error, {:invalid_report, Exception.message(exception)}}
@@ -75,8 +84,27 @@ defmodule Hering.Merge do
         {:error, {:invalid_report, :excluded}}
 
       true ->
-        with :ok <- validate_completeness(report) do
-          validate_inventory(report)
+        with :ok <- validate_completeness(report),
+             :ok <- validate_inventory(report) do
+          validate_provenance(report)
+        end
+    end
+  end
+
+  defp validate_provenance(report) do
+    case Map.fetch(report, "provenance") do
+      :error ->
+        :ok
+
+      {:ok, provenance} ->
+        try do
+          synthetic = Report.build(report["files"], [], [], [], report["completeness"])
+          canonical = Map.put(synthetic, "provenance", provenance)
+          _canonical = Report.validate!(canonical)
+          :ok
+        rescue
+          exception in ArgumentError ->
+            {:error, {:invalid_provenance, Exception.message(exception)}}
         end
     end
   end
@@ -158,6 +186,36 @@ defmodule Hering.Merge do
   end
 
   defp validate_site(site), do: {:error, {:invalid_report, {:invalid_site, site}}}
+
+  defp merge_provenance(reports) do
+    provenances = Enum.map(reports, &Map.get(&1, "provenance"))
+
+    cond do
+      Enum.all?(provenances, &is_nil/1) ->
+        {:ok, nil}
+
+      Enum.any?(provenances, &is_nil/1) ->
+        {:error, {:provenance_mismatch, "provenance"}}
+
+      true ->
+        [first | rest] = provenances
+
+        mismatch =
+          Enum.find_value(rest, fn other ->
+            keys =
+              (Map.keys(first) ++ Map.keys(other))
+              |> Enum.uniq()
+              |> Enum.sort()
+
+            Enum.find(keys, fn key -> Map.get(first, key) != Map.get(other, key) end)
+          end)
+
+        case mismatch do
+          nil -> {:ok, first}
+          key -> {:error, {:provenance_mismatch, key}}
+        end
+    end
+  end
 
   defp merge_completeness(reports) do
     completeness =

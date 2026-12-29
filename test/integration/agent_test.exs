@@ -157,6 +157,8 @@ defmodule Hering.AgentIntegrationTest do
       :ok = Report.write(report, report_path)
 
       passing_flags = [
+        "--snapshot",
+        Report.snapshot_identity(report),
         "--min-line",
         "40",
         "--min-statement",
@@ -187,6 +189,8 @@ defmodule Hering.AgentIntegrationTest do
 
       failing_flags =
         [
+          "--snapshot",
+          Report.snapshot_identity(report),
           "--min-line",
           "40",
           "--min-statement",
@@ -221,13 +225,15 @@ defmodule Hering.AgentIntegrationTest do
       assert usage_status not in [0, 3]
       assert output =~ "usage:"
 
-      {output, missing_status} = mix_gate(["--report", tmp_path("missing.json")])
+      {output, missing_status} =
+        mix_gate(["--report", tmp_path("missing.json"), "--snapshot", "missing"])
+
       assert missing_status not in [0, 3]
       assert output =~ "could not read report"
 
       bad_json = tmp_path("bad.json")
       File.write!(bad_json, "{not json")
-      {_output, bad_json_status} = mix_gate(["--report", bad_json])
+      {_output, bad_json_status} = mix_gate(["--report", bad_json, "--snapshot", "missing"])
       assert bad_json_status not in [0, 3]
     end
   end
@@ -262,6 +268,8 @@ defmodule Hering.AgentIntegrationTest do
         mix_gate([
           "--report",
           mutant_path,
+          "--snapshot",
+          Report.snapshot_identity(report),
           "--min-line",
           "10",
           "--min-statement",

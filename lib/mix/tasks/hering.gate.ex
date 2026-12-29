@@ -13,15 +13,19 @@ defmodule Mix.Tasks.Hering.Gate do
     * `--allow-zero` - allow required metrics with a zero denominator
     * `--no-strict-unsupported` - do not fail on unsupported entries for
       metrics that are not required
+    * `--source-root DIR` - verify the report against the current source tree
+      at DIR; require either this or `--snapshot` (strict freshness)
+    * `--snapshot ID` - verify the report against an explicit immutable
+      snapshot identity; require either this or `--source-root`
     * `--json PATH` - write the machine-readable gate result
 
-  Exit codes: `0` gate passed, `3` gate failed, `1` for usage, invalid JSON,
-  invalid report or infrastructure errors. Reports are validated as canonical
-  schema-v1 reports before policy evaluation; summary-only or malformed
-  reports fail instead of producing a result. No result JSON or PASSED line
-  is written for invalid input (an existing file at `--json PATH` is removed
-  before processing, and consumers should still check the exit status and use
-  a fresh path).
+  Exit codes: `0` gate passed, `3` gate failed (including stale or
+  unverifiable provenance), `1` for usage, invalid JSON, invalid report or
+  infrastructure errors. Reports are validated as canonical schema-v1 reports
+  before policy evaluation; summary-only or malformed reports fail instead of
+  producing a result. No result JSON or PASSED line is written for invalid
+  input (an existing file at `--json PATH` is removed before processing, and
+  consumers should still check the exit status and use a fresh path).
   """
 
   use Mix.Task
@@ -43,6 +47,8 @@ defmodule Mix.Tasks.Hering.Gate do
           json: :string,
           allow_zero: :boolean,
           no_strict_unsupported: :boolean,
+          source_root: :string,
+          snapshot: :string,
           min_line: :string,
           min_statement: :string,
           min_function: :string,
@@ -53,10 +59,15 @@ defmodule Mix.Tasks.Hering.Gate do
 
     report_path = opts[:report]
     json_path = opts[:json]
+    source_root = opts[:source_root]
+    snapshot = opts[:snapshot]
 
-    if invalid != [] or rest != [] or not is_binary(report_path) do
+    if invalid != [] or rest != [] or not is_binary(report_path) or
+         (is_nil(source_root) and is_nil(snapshot)) or
+         (not is_nil(source_root) and source_root == "") or
+         (not is_nil(snapshot) and snapshot == "") do
       Mix.raise(
-        "usage: mix hering.gate --report FILE [--min-line PCT ...] [--allow-zero] [--json PATH]"
+        "usage: mix hering.gate --report FILE --source-root DIR | --snapshot ID [--min-line PCT ...] [--allow-zero] [--json PATH]"
       )
     end
 
@@ -75,7 +86,10 @@ defmodule Mix.Tasks.Hering.Gate do
       thresholds: thresholds,
       required: Map.keys(thresholds),
       strict_unsupported: not Keyword.get(opts, :no_strict_unsupported, false),
-      allow_zero_denominator: Keyword.get(opts, :allow_zero, false)
+      allow_zero_denominator: Keyword.get(opts, :allow_zero, false),
+      source_root: source_root,
+      snapshot: snapshot,
+      require_freshness: true
     }
 
     outcome =

@@ -6,6 +6,23 @@ defmodule Hering.DiffIntegrityTest do
   @metrics ~w(line statement function branch condition)
   defp complete, do: Map.new(@metrics, &{&1, "complete"})
 
+  defp evaluate(report, diff, opts \\ []) do
+    report = ensure_provenance(report)
+    opts = Keyword.put_new(opts, :snapshot, Report.snapshot_identity(report))
+    Diff.evaluate(report, diff, opts)
+  end
+
+  defp ensure_provenance(report) do
+    if Map.has_key?(report, "provenance") do
+      report
+    else
+      Report.put_provenance(report, %{
+        "mode" => "files",
+        "files" => Enum.map(report["files"], & &1["path"])
+      })
+    end
+  end
+
   defp git(dir, args) do
     {output, status} =
       System.cmd("git", args,
@@ -64,7 +81,7 @@ defmodule Hering.DiffIntegrityTest do
 
     report_without_new = Report.build([demo_file], [], [], [], complete())
 
-    unreported = Diff.evaluate(report_without_new, diff)
+    unreported = evaluate(report_without_new, diff)
 
     assert unreported["status"] == "incomplete"
     assert unreported["complete"] == false
@@ -99,7 +116,7 @@ defmodule Hering.DiffIntegrityTest do
     report_with_zero_branch =
       Report.build([demo_file, new_file], branch_sites, [], [], complete())
 
-    failed = Diff.evaluate(report_with_zero_branch, diff)
+    failed = evaluate(report_with_zero_branch, diff)
 
     assert failed["status"] == "failed"
     assert failed["complete"] == true
@@ -123,7 +140,7 @@ defmodule Hering.DiffIntegrityTest do
     covered_sites = Enum.map(branch_sites, &Map.put(&1, "hits", 1))
     report_covered = Report.build([demo_file, new_file], covered_sites, [], [], complete())
 
-    passed = Diff.evaluate(report_covered, diff)
+    passed = evaluate(report_covered, diff)
 
     assert passed["status"] == "passed"
     assert passed["complete"] == true
@@ -136,5 +153,48 @@ defmodule Hering.DiffIntegrityTest do
              "total" => 2,
              "percent" => 100.0
            }
+  end
+
+  test "diff freshness verifies source root, rejects stale/extra trees and requires snapshot or root" do
+    dir = new_repo()
+    source = "defmodule Fresh do\n  def run(flag), do: if(flag, do: :a, else: :b)\nend\n"
+    write!(dir, "lib/fresh.ex", source)
+    git(dir, ["add", "lib/fresh.ex"])
+    git(dir, ["commit", "-q", "-m", "fresh"])
+
+    files = [Report.file("lib/fresh.ex", source)]
+
+    report =
+      Report.build(files, [], [], [], complete())
+      |> Report.put_provenance(%{"mode" => "roots", "roots" => ["lib"]})
+
+    diff =
+      "--- /dev/null\n+++ b/lib/fresh.ex\n@@ -0,0 +1,3 @@\n+defmodule Fresh do\n+  def run(flag), do: if(flag, do: :a, else: :b)\n+end\n"
+
+    fresh = Diff.evaluate(report, diff, source_root: dir)
+    assert fresh["target_snapshot"]["verified"] == true
+    assert fresh["target_snapshot"]["source_root"] == dir
+
+    assert_raise ArgumentError, ~r/source_root or :snapshot/, fn ->
+      Diff.evaluate(report, diff)
+    end
+
+    File.write!(Path.join(dir, "lib/fresh.ex"), "defmodule Fresh do\nend\n")
+    stale = Diff.evaluate(report, diff, source_root: dir)
+    assert stale["passed"] == false
+    assert stale["status"] == "incomplete"
+    assert stale["target_snapshot"]["verified"] == false
+    assert Enum.any?(stale["failures"], &(&1["reason"] == "source_hash_mismatch"))
+
+    File.write!(Path.join(dir, "lib/fresh.ex"), source)
+    File.write!(Path.join(dir, "lib/extra.ex"), "defmodule Extra do\nend\n")
+    extra = Diff.evaluate(report, diff, source_root: dir)
+    assert extra["status"] == "incomplete"
+    assert Enum.any?(extra["failures"], &(&1["reason"] == "extra_source"))
+
+    no_provenance = Map.delete(report, "provenance")
+    unverifiable = Diff.evaluate(no_provenance, diff, source_root: dir)
+    assert unverifiable["status"] == "incomplete"
+    assert Enum.any?(unverifiable["failures"], &(&1["reason"] == "missing_provenance"))
   end
 end

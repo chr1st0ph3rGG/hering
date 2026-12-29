@@ -138,6 +138,10 @@ defmodule Hering.Session do
               [],
               session.completeness
             )
+            |> Report.put_provenance(%{
+              "mode" => "files",
+              "files" => [session.file_entry["path"]]
+            })
             |> Map.put("result", result)
             |> mark_quiescence_incomplete(meta)
 

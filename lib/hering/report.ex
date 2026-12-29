@@ -17,12 +17,58 @@ defmodule Hering.Report do
 
   @schema_version 1
   @report_keys ~w(schema_version files sites unsupported excluded summary completeness)
+  @optional_report_keys ~w(result provenance)
+  @provenance_keys ~w(schema_version instrumentation scope snapshot)
+  @scope_keys ~w(mode files roots extensions exclusions)
   @summary_keys ~w(covered total percent)
   @completeness_values ~w(complete incomplete unknown)
   @site_keys ~w(id file line column kind outcome hits)
   @location_keys ~w(file line column kind reason)
   @file_keys ~w(path sha256)
   @hex64 ~r/\A[0-9a-f]{64}\z/
+
+  @doc """
+  Returns the accepted instrumentation identity (name, version and config)
+  bound into report provenance.
+  """
+  @spec instrumentation_identity() :: map()
+  def instrumentation_identity do
+    %{
+      "name" => "hering",
+      "version" => "1",
+      "config" => %{
+        "parser" => "elixir",
+        "syntax_columns" => true,
+        "metric_kinds" => Enum.sort(Site.kinds())
+      }
+    }
+  end
+
+  @doc """
+  Builds and attaches canonical provenance for `scope` to a report.
+
+  The snapshot identity is a deterministic digest over the canonical source
+  manifest (`files`), instrumentation identity and normalized scope.
+  """
+  @spec put_provenance(report(), map(), keyword()) :: report()
+  def put_provenance(report, scope, opts \\ []) when is_map(report) and is_map(scope) do
+    report = validate!(report) |> Map.delete("provenance")
+    provenance = build_provenance(report["files"], scope, opts)
+    normalize_provenance!(provenance, report["files"])
+    Map.put(report, "provenance", provenance)
+  end
+
+  @doc """
+  Returns the canonical snapshot identity (`sha256` hex) for `scope`, or
+  `nil` when the report has no provenance.
+  """
+  @spec snapshot_identity(report()) :: String.t() | nil
+  def snapshot_identity(report) when is_map(report) do
+    case Map.get(report, "provenance") do
+      %{"snapshot" => %{"identity" => identity}} -> identity
+      _ -> nil
+    end
+  end
 
   @type report :: map()
 
@@ -121,6 +167,7 @@ defmodule Hering.Report do
 
     canonical = build(files, sites, unsupported, excluded, completeness)
     validate_summary!(summary, canonical["summary"])
+    canonical = maybe_attach_provenance(report, canonical)
 
     if Map.has_key?(report, "result") do
       Map.put(canonical, "result", report["result"])
@@ -169,7 +216,7 @@ defmodule Hering.Report do
   defp require_report_fields!(report) do
     keys = Map.keys(report)
     missing = @report_keys -- keys
-    extra = keys -- (@report_keys ++ ["result"])
+    extra = keys -- (@report_keys ++ @optional_report_keys)
 
     if missing != [] or extra != [] do
       raise ArgumentError,
@@ -518,4 +565,423 @@ defmodule Hering.Report do
       {kind, %{"covered" => covered, "total" => total, "percent" => percent}}
     end)
   end
+
+  # --- Provenance and source freshness -----------------------------------
+
+  @doc """
+  Verifies a report's source provenance against the current source tree at
+  `root`. Returns `:ok` or `{:error, reason}`; never trusts cached JSON alone
+  and never falls back to report-relative source coverage.
+  """
+  @spec verify_sources(report(), Path.t()) :: :ok | {:error, term()}
+  def verify_sources(report, root) when is_map(report) and is_binary(root) do
+    with {:ok, report, provenance} <- verified_report(report),
+         :ok <- verify_instrumentation(provenance),
+         :ok <- verify_root(root) do
+      verify_scope_sources(report, provenance, root)
+    end
+  end
+
+  def verify_sources(_report, _root), do: {:error, {:invalid_root, :not_a_directory}}
+
+  @doc """
+  Verifies a report against an explicit immutable snapshot identity without
+  reading a source tree.
+  """
+  @spec verify_snapshot(report(), String.t()) :: :ok | {:error, term()}
+  def verify_snapshot(report, expected) when is_map(report) and is_binary(expected) do
+    with {:ok, _report, provenance} <- verified_report(report),
+         :ok <- verify_instrumentation(provenance) do
+      actual = provenance["snapshot"]["identity"]
+
+      if actual == expected do
+        :ok
+      else
+        {:error, {:snapshot_mismatch, expected, actual}}
+      end
+    end
+  end
+
+  def verify_snapshot(_report, _expected), do: {:error, {:invalid_snapshot, :not_a_string}}
+
+  defp verified_report(report) do
+    try do
+      report = validate!(report)
+
+      case Map.fetch(report, "provenance") do
+        {:ok, provenance} -> {:ok, report, provenance}
+        :error -> {:error, :missing_provenance}
+      end
+    rescue
+      exception in ArgumentError ->
+        {:error, {:invalid_report, Exception.message(exception)}}
+    end
+  end
+
+  defp verify_instrumentation(provenance) do
+    expected = instrumentation_identity()
+
+    if provenance["instrumentation"] == expected do
+      :ok
+    else
+      {:error, {:instrumentation_mismatch, provenance["instrumentation"]}}
+    end
+  end
+
+  defp verify_root(root) do
+    if root == "" do
+      {:error, {:invalid_root, :empty}}
+    else
+      root = Path.expand(root)
+
+      case File.lstat(root) do
+        {:ok, %{type: :directory}} -> :ok
+        {:ok, %{type: :symlink}} -> {:error, {:invalid_root, :symlink}}
+        {:ok, %{type: _other}} -> {:error, {:invalid_root, :not_a_directory}}
+        {:error, reason} -> {:error, {:invalid_root, reason}}
+      end
+    end
+  end
+
+  defp verify_scope_sources(report, provenance, root) do
+    files = Enum.sort_by(report["files"], & &1["path"])
+    expected = Map.new(files, &{&1["path"], &1["sha256"]})
+    scope = provenance["scope"]
+    root = Path.expand(root)
+
+    case scope["mode"] do
+      "files" ->
+        verify_manifest_files(root, scope["files"], expected)
+
+      "roots" ->
+        case scan_scope_roots(root, scope["roots"], scope["extensions"], scope["exclusions"]) do
+          {:ok, scanned} -> compare_scanned(root, scanned, expected)
+          {:error, _reason} = error -> error
+        end
+    end
+  end
+
+  defp verify_manifest_files(root, scope_files, expected) do
+    Enum.reduce_while(scope_files, :ok, fn rel, :ok ->
+      case verify_file_hash(root, rel, Map.fetch!(expected, rel)) do
+        :ok -> {:cont, :ok}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp compare_scanned(root, scanned, expected) do
+    scanned_set = MapSet.new(scanned)
+    expected_set = MapSet.new(Map.keys(expected))
+
+    cond do
+      extra = scanned_set |> MapSet.difference(expected_set) |> Enum.sort() |> List.first() ->
+        {:error, {:extra_source, extra}}
+
+      missing = expected_set |> MapSet.difference(scanned_set) |> Enum.sort() |> List.first() ->
+        {:error, {:missing_source, missing}}
+
+      true ->
+        Enum.reduce_while(Enum.sort(Map.keys(expected)), :ok, fn rel, :ok ->
+          case verify_file_hash(root, rel, Map.fetch!(expected, rel)) do
+            :ok -> {:cont, :ok}
+            {:error, _reason} = error -> {:halt, error}
+          end
+        end)
+    end
+  end
+
+  defp verify_file_hash(root, rel, expected_sha) do
+    abs = Path.join(root, rel)
+
+    case File.lstat(abs) do
+      {:ok, %{type: :symlink}} ->
+        {:error, {:symlink_source, rel}}
+
+      {:ok, %{type: :regular}} ->
+        case File.read(abs) do
+          {:ok, content} ->
+            actual = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
+
+            if actual == expected_sha do
+              :ok
+            else
+              {:error, {:source_hash_mismatch, rel, expected_sha, actual}}
+            end
+
+          {:error, reason} ->
+            {:error, {:read_failed, rel, reason}}
+        end
+
+      {:ok, _other} ->
+        {:error, {:not_regular_file, rel}}
+
+      {:error, :enoent} ->
+        {:error, {:missing_source, rel}}
+
+      {:error, reason} ->
+        {:error, {:read_failed, rel, reason}}
+    end
+  end
+
+  defp scan_scope_roots(root, roots, extensions, exclusions) do
+    Enum.reduce_while(roots, {:ok, []}, fn scope_root, {:ok, acc} ->
+      case scan_dir(root, scope_root, extensions, exclusions) do
+        {:ok, found} -> {:cont, {:ok, acc ++ found}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, found} -> {:ok, Enum.uniq(found)}
+      error -> error
+    end
+  end
+
+  defp scan_dir(root, rel_dir, extensions, exclusions) do
+    abs = Path.join(root, rel_dir)
+
+    case File.lstat(abs) do
+      {:ok, %{type: :symlink}} ->
+        {:error, {:symlink_source, rel_dir}}
+
+      {:ok, %{type: :directory}} ->
+        case File.ls(abs) do
+          {:ok, names} ->
+            Enum.reduce_while(Enum.sort(names), {:ok, []}, fn name, {:ok, acc} ->
+              rel = if rel_dir == "", do: name, else: rel_dir <> "/" <> name
+
+              if excluded_path?(rel, exclusions) do
+                {:cont, {:ok, acc}}
+              else
+                case File.lstat(Path.join(root, rel)) do
+                  {:ok, %{type: :symlink}} ->
+                    {:halt, {:error, {:symlink_source, rel}}}
+
+                  {:ok, %{type: :directory}} ->
+                    case scan_dir(root, rel, extensions, exclusions) do
+                      {:ok, found} -> {:cont, {:ok, acc ++ found}}
+                      {:error, _reason} = error -> {:halt, error}
+                    end
+
+                  {:ok, %{type: :regular}} ->
+                    if Path.extname(name) in extensions do
+                      {:cont, {:ok, acc ++ [rel]}}
+                    else
+                      {:cont, {:ok, acc}}
+                    end
+
+                  {:ok, _other} ->
+                    {:cont, {:ok, acc}}
+
+                  {:error, reason} ->
+                    {:halt, {:error, {:read_failed, rel, reason}}}
+                end
+              end
+            end)
+
+          {:error, reason} ->
+            {:error, {:read_failed, rel_dir, reason}}
+        end
+
+      {:ok, _other} ->
+        {:error, {:not_a_directory, rel_dir}}
+
+      {:error, :enoent} ->
+        {:error, {:missing_scope_root, rel_dir}}
+
+      {:error, reason} ->
+        {:error, {:read_failed, rel_dir, reason}}
+    end
+  end
+
+  defp excluded_path?(rel, exclusions) do
+    Enum.any?(exclusions, fn exclusion ->
+      path = exclusion["path"]
+      rel == path or String.starts_with?(rel, path <> "/")
+    end)
+  end
+
+  defp maybe_attach_provenance(report, canonical) do
+    case Map.fetch(report, "provenance") do
+      {:ok, provenance} ->
+        Map.put(canonical, "provenance", normalize_provenance!(provenance, canonical["files"]))
+
+      :error ->
+        canonical
+    end
+  end
+
+  defp build_provenance(files, scope, opts) do
+    files = normalize_files(files) |> Enum.sort_by(& &1["path"])
+    instrumentation = Keyword.get(opts, :instrumentation, instrumentation_identity())
+    scope = normalize_scope!(scope)
+    manifest_sha256 = sha256_canonical(files)
+
+    identity =
+      sha256_canonical(%{
+        "files" => files,
+        "instrumentation" => instrumentation,
+        "scope" => scope
+      })
+
+    %{
+      "schema_version" => 1,
+      "instrumentation" => instrumentation,
+      "scope" => scope,
+      "snapshot" => %{"manifest_sha256" => manifest_sha256, "identity" => identity}
+    }
+  end
+
+  defp normalize_provenance!(provenance, files) do
+    provenance = stringify_keys(provenance)
+    require_exact_keys!(provenance, @provenance_keys, "provenance")
+
+    unless provenance["schema_version"] == 1 do
+      raise ArgumentError,
+            "invalid provenance schema_version: expected 1, got: #{inspect(provenance["schema_version"])}"
+    end
+
+    instrumentation = normalize_instrumentation!(provenance["instrumentation"])
+    scope = normalize_scope!(provenance["scope"])
+    files = normalize_files(files) |> Enum.sort_by(& &1["path"])
+    file_paths = Enum.map(files, & &1["path"])
+
+    if scope["mode"] == "files" and Enum.sort(scope["files"]) != file_paths do
+      raise ArgumentError,
+            "provenance scope files do not match report files"
+    end
+
+    snapshot = provenance["snapshot"]
+
+    unless is_map(snapshot) do
+      raise ArgumentError, "invalid provenance snapshot: expected a map"
+    end
+
+    snapshot = stringify_keys(snapshot)
+    require_exact_keys!(snapshot, ~w(manifest_sha256 identity), "snapshot")
+    expected_manifest = sha256_canonical(files)
+
+    expected_identity =
+      sha256_canonical(%{
+        "files" => files,
+        "instrumentation" => instrumentation,
+        "scope" => scope
+      })
+
+    valid_snapshot? =
+      snapshot["manifest_sha256"] == expected_manifest and
+        snapshot["identity"] == expected_identity
+
+    unless valid_snapshot? do
+      raise ArgumentError, "provenance snapshot does not match report files/config/scope"
+    end
+
+    %{
+      "schema_version" => 1,
+      "instrumentation" => instrumentation,
+      "scope" => scope,
+      "snapshot" => snapshot
+    }
+  end
+
+  defp normalize_instrumentation!(instrumentation) when is_map(instrumentation) do
+    instrumentation = stringify_keys(instrumentation)
+    require_exact_keys!(instrumentation, ~w(name version config), "instrumentation")
+
+    unless is_binary(instrumentation["name"]) and is_binary(instrumentation["version"]) and
+             is_map(instrumentation["config"]) do
+      raise ArgumentError, "invalid instrumentation identity"
+    end
+
+    instrumentation
+  end
+
+  defp normalize_instrumentation!(_other) do
+    raise ArgumentError, "invalid provenance instrumentation: expected a map"
+  end
+
+  defp normalize_scope!(scope) when is_map(scope) do
+    scope = stringify_keys(scope)
+    unknown = Map.keys(scope) -- @scope_keys
+
+    if unknown != [] do
+      raise ArgumentError, "unknown provenance scope keys: #{inspect(Enum.sort(unknown))}"
+    end
+
+    mode = Map.get(scope, "mode")
+    files = Map.get(scope, "files", [])
+    roots = Map.get(scope, "roots", [])
+    extensions = Map.get(scope, "extensions", [".ex"])
+    exclusions = Map.get(scope, "exclusions", [])
+
+    unless mode in ["files", "roots"] do
+      raise ArgumentError, "invalid provenance scope mode: #{inspect(mode)}"
+    end
+
+    unless is_list(files) and is_list(roots) and is_list(extensions) and is_list(exclusions) do
+      raise ArgumentError, "invalid provenance scope lists"
+    end
+
+    Enum.each(files ++ roots, fn path -> validate_path!(path, "scope path") end)
+
+    unless Enum.all?(extensions, &(is_binary(&1) and String.starts_with?(&1, "."))) do
+      raise ArgumentError, "invalid provenance extensions: #{inspect(extensions)}"
+    end
+
+    exclusions =
+      Enum.map(exclusions, fn exclusion ->
+        unless is_map(exclusion) do
+          raise ArgumentError, "invalid provenance exclusion"
+        end
+
+        exclusion = stringify_keys(exclusion)
+        require_exact_keys!(exclusion, ~w(path reason), "scope exclusion")
+        validate_path!(exclusion["path"], "scope exclusion path")
+
+        unless is_binary(exclusion["reason"]) and exclusion["reason"] != "" do
+          raise ArgumentError, "invalid scope exclusion reason"
+        end
+
+        exclusion
+      end)
+
+    cond do
+      mode == "files" and roots != [] ->
+        raise ArgumentError, "files provenance scope requires no roots"
+
+      mode == "roots" and (roots == [] or files != []) ->
+        raise ArgumentError, "roots provenance scope requires non-empty roots and no files"
+
+      true ->
+        %{
+          "mode" => mode,
+          "files" => Enum.sort(files),
+          "roots" => Enum.sort(roots),
+          "extensions" => Enum.sort(extensions),
+          "exclusions" => Enum.sort_by(exclusions, & &1["path"])
+        }
+    end
+  end
+
+  defp normalize_scope!(other) do
+    raise ArgumentError, "invalid provenance scope: expected a map, got: #{inspect(other)}"
+  end
+
+  defp sha256_canonical(term) do
+    term
+    |> canonical_term()
+    |> JSON.encode!()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+  end
+
+  defp canonical_term(map) when is_map(map) do
+    map
+    |> Enum.map(fn {key, value} -> {to_string(key), canonical_term(value)} end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Map.new()
+  end
+
+  defp canonical_term(list) when is_list(list), do: Enum.map(list, &canonical_term/1)
+  defp canonical_term(other), do: other
 end

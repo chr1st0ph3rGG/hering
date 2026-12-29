@@ -24,6 +24,23 @@ defmodule Hering.DiffTest do
     Report.build(files, sites, [], [], complete_completeness())
   end
 
+  defp evaluate(report, diff, opts \\ []) do
+    report = ensure_provenance(report)
+    opts = Keyword.put_new(opts, :snapshot, Report.snapshot_identity(report))
+    Diff.evaluate(report, diff, opts)
+  end
+
+  defp ensure_provenance(report) do
+    if Map.has_key?(report, "provenance") do
+      report
+    else
+      Report.put_provenance(report, %{
+        "mode" => "files",
+        "files" => Enum.map(report["files"], & &1["path"])
+      })
+    end
+  end
+
   defp changed_report do
     sites = [
       site("function:run", 2, 3, "function", nil, 1),
@@ -113,7 +130,7 @@ defmodule Hering.DiffTest do
   """
 
   test "changed branch 1/2 fails the 100% threshold and reports uncovered outcomes" do
-    result = Diff.evaluate(changed_report(), @modified_diff)
+    result = evaluate(changed_report(), @modified_diff)
 
     assert result["passed"] == false
     assert result["status"] == "failed"
@@ -188,7 +205,7 @@ defmodule Hering.DiffTest do
       site("line:removed", 3, 5, "line", nil, 1)
     ]
 
-    result = Diff.evaluate(report(sites), @removal_only_diff)
+    result = evaluate(report(sites), @removal_only_diff)
 
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
@@ -209,7 +226,7 @@ defmodule Hering.DiffTest do
   end
 
   test "deleted files are explicitly classified as removed" do
-    result = Diff.evaluate(report([], []), @deleted_diff)
+    result = evaluate(report([], []), @deleted_diff)
 
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
@@ -241,7 +258,7 @@ defmodule Hering.DiffTest do
       }
     ]
 
-    result = Diff.evaluate(report(sites, [file]), @rename_only_diff)
+    result = evaluate(report(sites, [file]), @rename_only_diff)
 
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
@@ -273,7 +290,7 @@ defmodule Hering.DiffTest do
       }
     ]
 
-    result = Diff.evaluate(report(sites, [file]), @rename_changed_diff)
+    result = evaluate(report(sites, [file]), @rename_changed_diff)
 
     assert result["passed"] == true
     assert result["status"] == "passed"
@@ -295,7 +312,7 @@ defmodule Hering.DiffTest do
       site("branch:if:else", 3, 5, "branch", "else", 0)
     ]
 
-    result = Diff.evaluate(report(sites), @multiline_diff)
+    result = evaluate(report(sites), @multiline_diff)
 
     assert result["passed"] == false
     assert result["status"] == "incomplete"
@@ -332,7 +349,7 @@ defmodule Hering.DiffTest do
       site("statement:def", 2, 3, "statement", nil, 1)
     ]
 
-    result = Diff.evaluate(report(sites), @no_sites_diff)
+    result = evaluate(report(sites), @no_sites_diff)
 
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
@@ -357,7 +374,7 @@ defmodule Hering.DiffTest do
     +new docs
     """
 
-    result = Diff.evaluate(changed_report(), diff)
+    result = evaluate(changed_report(), diff)
 
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
@@ -376,7 +393,7 @@ defmodule Hering.DiffTest do
   end
 
   test "empty diffs and deterministic repeated evaluations" do
-    empty = Diff.evaluate(changed_report(), "")
+    empty = evaluate(changed_report(), "")
     assert empty["passed"] == true
     assert empty["status"] == "not_applicable"
     assert empty["complete"] == true
@@ -385,8 +402,8 @@ defmodule Hering.DiffTest do
     assert empty["changed_sites"] == []
     assert empty["classifications"] == ["no_changed_files"]
 
-    assert Diff.evaluate(changed_report(), @modified_diff) ==
-             Diff.evaluate(changed_report(), @modified_diff)
+    assert evaluate(changed_report(), @modified_diff) ==
+             evaluate(changed_report(), @modified_diff)
   end
 
   test "malformed hunks raise ArgumentError" do
@@ -398,7 +415,7 @@ defmodule Hering.DiffTest do
     """
 
     assert_raise ArgumentError, ~r/malformed diff/i, fn ->
-      Diff.evaluate(changed_report(), diff)
+      evaluate(changed_report(), diff)
     end
   end
 
@@ -445,7 +462,7 @@ defmodule Hering.DiffTest do
     +defmodule New do
     """
 
-    result = Diff.evaluate(changed_report(), diff)
+    result = evaluate(changed_report(), diff)
 
     assert result["passed"] == false
     assert result["status"] == "incomplete"
@@ -475,7 +492,7 @@ defmodule Hering.DiffTest do
     +new
     """
 
-    result = Diff.evaluate(changed_report(), diff)
+    result = evaluate(changed_report(), diff)
 
     assert result["status"] == "incomplete"
     assert result["complete"] == false
@@ -503,7 +520,7 @@ defmodule Hering.DiffTest do
     +extra
     """
 
-    result = Diff.evaluate(changed_report(), diff)
+    result = evaluate(changed_report(), diff)
 
     assert result["status"] == "incomplete"
     assert result["complete"] == false
@@ -526,7 +543,7 @@ defmodule Hering.DiffTest do
     excluded = [location("statement", "generated code", 50)]
 
     result =
-      Diff.evaluate(
+      evaluate(
         custom_report(
           [
             site("branch:if:then", 3, 5, "branch", "then", 1),
@@ -575,7 +592,7 @@ defmodule Hering.DiffTest do
            ]
 
     excluded_result =
-      Diff.evaluate(
+      evaluate(
         custom_report(
           [
             site("branch:if:then", 3, 5, "branch", "then", 1),
@@ -611,7 +628,7 @@ defmodule Hering.DiffTest do
     # Explicit exact-path exclusion is visible as out_of_scope, not coverage
     # success, and removes the excluded insufficiency.
     scoped_out =
-      Diff.evaluate(
+      evaluate(
         custom_report([], [], excluded),
         @modified_diff,
         out_of_scope_paths: ["lib/demo.ex"]
@@ -641,7 +658,7 @@ defmodule Hering.DiffTest do
     +defmodule DemoTest do
     """
 
-    missing = Diff.evaluate(changed_report(), diff)
+    missing = evaluate(changed_report(), diff)
     assert missing["status"] == "incomplete"
 
     assert missing["failures"] == [
@@ -649,7 +666,7 @@ defmodule Hering.DiffTest do
            ]
 
     scoped_out =
-      Diff.evaluate(changed_report(), diff, out_of_scope_paths: ["test/demo_test.exs"])
+      evaluate(changed_report(), diff, out_of_scope_paths: ["test/demo_test.exs"])
 
     assert scoped_out["status"] == "not_applicable"
     assert scoped_out["complete"] == true
@@ -661,7 +678,7 @@ defmodule Hering.DiffTest do
     assert entry["classifications"] == ["added_file", "out_of_scope"]
 
     wrong_opt_out =
-      Diff.evaluate(changed_report(), diff, out_of_scope_paths: ["test/other_test.exs"])
+      evaluate(changed_report(), diff, out_of_scope_paths: ["test/other_test.exs"])
 
     assert wrong_opt_out["status"] == "incomplete"
 
@@ -676,7 +693,7 @@ defmodule Hering.DiffTest do
       site("branch:if:else", 3, 5, "branch", "else", 1)
     ]
 
-    result = Diff.evaluate(report(sites), @multiline_diff)
+    result = evaluate(report(sites), @multiline_diff)
 
     assert result["passed"] == false
     assert result["status"] == "incomplete"
@@ -690,7 +707,7 @@ defmodule Hering.DiffTest do
   end
 
   test "covered changed sites only pass with complete status" do
-    result = Diff.evaluate(covered_changed_report(), @modified_diff)
+    result = evaluate(covered_changed_report(), @modified_diff)
 
     assert result["passed"] == true
     assert result["status"] == "passed"
@@ -727,8 +744,8 @@ defmodule Hering.DiffTest do
 
     report = custom_report_with_files(sites, [demo])
 
-    result = Diff.evaluate(report, first <> second)
-    reversed = Diff.evaluate(report, second <> first)
+    result = evaluate(report, first <> second)
+    reversed = evaluate(report, second <> first)
 
     assert result == reversed
     assert result["status"] == "incomplete"
@@ -745,13 +762,13 @@ defmodule Hering.DiffTest do
     corrupted = Map.delete(changed_report(), "sites")
 
     assert_raise ArgumentError, ~r/report/i, fn ->
-      Diff.evaluate(corrupted, "this is not a diff")
+      evaluate(corrupted, "this is not a diff")
     end
 
     bad_summary = put_in(changed_report(), ["summary", "branch", "total"], 999)
 
     assert_raise ArgumentError, ~r/summary|report/i, fn ->
-      Diff.evaluate(bad_summary, "malformed diff")
+      evaluate(bad_summary, "malformed diff")
     end
   end
 
@@ -761,7 +778,7 @@ defmodule Hering.DiffTest do
     Binary files a/lib/demo.ex and b/lib/demo.ex differ
     """
 
-    result = Diff.evaluate(changed_report(), diff)
+    result = evaluate(changed_report(), diff)
 
     assert result["status"] == "incomplete"
     assert result["complete"] == false
@@ -781,57 +798,57 @@ defmodule Hering.DiffTest do
     end
 
     assert_raise ArgumentError, ~r/unknown/i, fn ->
-      Diff.evaluate(changed_report(), @modified_diff, bogus: true)
+      evaluate(changed_report(), @modified_diff, bogus: true)
     end
 
     assert_raise ArgumentError, ~r/out_of_scope|unsafe|invalid/i, fn ->
-      Diff.evaluate(changed_report(), @modified_diff, out_of_scope_paths: "../escape.ex")
+      evaluate(changed_report(), @modified_diff, out_of_scope_paths: "../escape.ex")
     end
 
     assert_raise ArgumentError, ~r/list/i, fn ->
-      Diff.evaluate(changed_report(), @modified_diff, out_of_scope_paths: "lib/demo.ex")
+      evaluate(changed_report(), @modified_diff, out_of_scope_paths: "lib/demo.ex")
     end
   end
 
   test "malformed, ambiguous and unsafe diffs are rejected without silent recovery" do
     assert_raise ArgumentError, ~r/unrecognized line/i, fn ->
-      Diff.evaluate(changed_report(), "this is garbage\n")
+      evaluate(changed_report(), "this is garbage\n")
     end
 
     assert_raise ArgumentError, ~r/malformed diff/i, fn ->
-      Diff.evaluate(changed_report(), "--- a/lib/demo.ex\n+++ b/lib/demo.ex\n@@ bad @@\n")
+      evaluate(changed_report(), "--- a/lib/demo.ex\n+++ b/lib/demo.ex\n@@ bad @@\n")
     end
 
     assert_raise ArgumentError, ~r/unsafe|invalid/i, fn ->
-      Diff.evaluate(
+      evaluate(
         changed_report(),
         "--- a/lib/demo.ex\n+++ b/../evil.ex\n@@ -1 +1 @@\n+evil\n"
       )
     end
 
     assert_raise ArgumentError, ~r/ambiguous|malformed diff/i, fn ->
-      Diff.evaluate(
+      evaluate(
         changed_report(),
         "--- \"a/lib/demo.ex\"\n+++ \"b/lib/demo.ex\"\n@@ -1 +1 @@\n+x\n"
       )
     end
 
     assert_raise ArgumentError, ~r/missing file markers/i, fn ->
-      Diff.evaluate(
+      evaluate(
         changed_report(),
         "diff --git a/lib/demo.ex b/lib/demo.ex\n@@ -1 +1 @@\n+x\n"
       )
     end
 
     assert_raise ArgumentError, ~r/inconsistent paths/i, fn ->
-      Diff.evaluate(
+      evaluate(
         changed_report(),
         "--- a/lib/one.ex\n+++ b/lib/two.ex\n@@ -1 +1 @@\n-x\n+y\n"
       )
     end
 
     assert_raise ArgumentError, ~r/malformed diff/i, fn ->
-      Diff.evaluate(
+      evaluate(
         changed_report(),
         "diff --git a/lib/demo.ex b/lib/demo.ex\nGIT binary patch\nliteral 0\n"
       )
@@ -843,7 +860,7 @@ defmodule Hering.DiffTest do
       Map.new(~w(line statement function branch condition), &{&1, "unknown"})
 
     result =
-      Diff.evaluate(
+      evaluate(
         Map.put(covered_changed_report(), "completeness", unknown),
         @modified_diff
       )
@@ -868,7 +885,7 @@ defmodule Hering.DiffTest do
       Map.put(covered_changed_report()["completeness"], "branch", "incomplete")
 
     incomplete_result =
-      Diff.evaluate(
+      evaluate(
         Map.put(covered_changed_report(), "completeness", incomplete_completeness),
         @modified_diff
       )
@@ -888,5 +905,26 @@ defmodule Hering.DiffTest do
                incomplete_result["failures"],
                &(&1["reason"] == "report_completeness_incomplete")
              )
+  end
+
+  test "bare unified diff without target snapshot is rejected and mismatch fails closed" do
+    report = ensure_provenance(changed_report())
+
+    assert_raise ArgumentError, ~r/source_root or :snapshot/, fn ->
+      Diff.evaluate(report, @modified_diff)
+    end
+
+    mismatch =
+      Diff.evaluate(report, @modified_diff, snapshot: String.duplicate("0", 64))
+
+    assert mismatch["passed"] == false
+    assert mismatch["status"] == "incomplete"
+    assert mismatch["complete"] == false
+    assert mismatch["target_snapshot"]["verified"] == false
+
+    assert Enum.any?(
+             mismatch["failures"],
+             &(&1["path"] == "<report>" and &1["reason"] == "snapshot_mismatch")
+           )
   end
 end
