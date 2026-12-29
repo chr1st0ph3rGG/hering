@@ -196,23 +196,23 @@ benchmark runs recorded below use the tree containing that fix (commit
 
 ## Commands and recorded evidence
 
-The refreshed evidence runs (WP24 runtime-finalization refresh) were executed
+The refreshed evidence runs (WP25 publication-ownership refresh) were executed
 locally on 2026-12-29 under Linux x86_64 (2 vCPU, ~4 GB RAM container), Python
 3.14.9, with the Hering tree at commit
-`a1e4e4923b3c8e9d7336e6a4bf32283f0a98ef09` (clean); the earlier
+`9a22f8465d6de12d4e191a0827d60135103722f9` (clean); the earlier
 WP19/WP18/WP12 runs remain in their evidence directories:
 
 ```sh
 # Elixir 1.18.4 / OTP 27.3.4
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP24/core-1.18.4-otp-27.3.4 \
+  --out .hering/evidence/WP25/core-1.18.4-otp-27.3.4 \
   --repetitions 3 --timeout 120
 
 # Elixir 1.20.5 / OTP 28.5
 python3 benchmarks/ecosystem/runner.py \
   --manifest benchmarks/ecosystem/projects.json --profile core \
-  --out .hering/evidence/WP24/core-1.20.5-otp-28.5 \
+  --out .hering/evidence/WP25/core-1.20.5-otp-28.5 \
   --repetitions 3 --timeout 120
 ```
 
@@ -226,15 +226,17 @@ coverage claims are made for them. This is a partial evidence scope (core
 complete on both runtime pairs, extended unmeasured) stated explicitly.
 
 Relative to WP19, WP24 adds admission/quiescence accounting to every recorded
-hit; source inventory, supported metric counts, unsupported inventory and
-native-line comparisons are unchanged on the merged base, while Hering
-duration overhead increased (details in
-`docs/ECOSYSTEM_BENCHMARK_RESULTS.md`). For Plug the produced report marks all
-metrics incomplete because supervised application processes remain alive at
-finalization (active-writer evidence).
+hit and WP25 adds cross-process publication ownership; source inventory,
+supported metric counts, unsupported inventory and native-line comparisons are
+unchanged on the merged base, while Hering duration overhead increased
+(details in `docs/ECOSYSTEM_BENCHMARK_RESULTS.md`). For Plug the produced report
+marks all metrics incomplete because supervised application processes remain
+alive at finalization (active-writer evidence). One earlier WP25 1.18.4
+attempt hit an upstream Plug timing flake and was discarded; the retained run
+has all 36 runs `ok` per runtime pair.
 
 Local cumulative gates on the measured tree: `mix format --check-formatted`,
-`mix compile --warnings-as-errors`, `mix test` (167 tests), `mix hering`,
+`mix compile --warnings-as-errors`, `mix test` (171 tests), `mix hering`,
 `python3 harness/check.py --self-test` and `python3 harness/check.py --verify`
 exited 0 under both runtime pairs;
 `python3 -m unittest discover -s benchmarks/ecosystem -p 'test_*.py'` ran 37

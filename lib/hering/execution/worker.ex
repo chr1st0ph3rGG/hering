@@ -23,53 +23,118 @@ defmodule Hering.Execution.Worker do
   controller: the controller marker is removed before tests run.
   """
 
+  alias Hering.Execution.PublicationLock
+
   @worker_env "HERING_WORKER"
   @run_id_env "HERING_WORKER_RUN_ID"
   @stage_env "HERING_WORKER_STAGE_DIR"
   @timeout_env "HERING_WORKER_TIMEOUT_MS"
   @original_build_env "HERING_WORKER_ORIGINAL_BUILD_PATH"
+  @controller_pid_env "HERING_WORKER_CONTROLLER_PID"
   @default_timeout_ms 900_000
   @timeout_exit_status 124
+  @conflict_exit_status 75
 
   @spec run_controller([String.t()]) :: non_neg_integer()
   def run_controller(args) when is_list(args) do
     root = File.cwd!()
-    cover_dir = Path.join(root, "cover")
-    final_report = Path.join(cover_dir, "hering.json")
     run_id = new_run_id()
-    stage_dir = Path.join(cover_dir, ".hering-stage-#{run_id}")
 
-    work_root = Path.join(System.tmp_dir!(), "hering-worker-#{run_id}")
-    {build_dir, original_build_dir} = prepare_isolated_build(root, work_root)
+    case PublicationLock.acquire(root, run_id) do
+      {:ok, lock} ->
+        try do
+          run_owned_controller(root, run_id, args)
+        after
+          PublicationLock.release(lock)
+        end
 
-    File.mkdir_p!(cover_dir)
-    File.rm(final_report)
-    File.rm_rf(stage_dir)
-    File.mkdir_p!(stage_dir)
+      {:error, {:publish_busy, owner}} ->
+        IO.puts(
+          :stderr,
+          "Hering publication target cover/hering.json is busy: owned by #{format_owner(owner)}"
+        )
 
-    env = [
-      {String.to_charlist(@worker_env), ~c"1"},
-      {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
-      {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
-      {~c"MIX_ENV", ~c"test"},
-      {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)},
-      {String.to_charlist(@original_build_env), String.to_charlist(original_build_dir)}
-    ]
+        @conflict_exit_status
 
-    try do
-      case spawn_worker(args, root, env) do
-        {:ok, exit_status} ->
-          finish_controller(exit_status, run_id, stage_dir, final_report)
-
-        {:timeout, elapsed_ms} ->
-          IO.puts(:stderr, "Hering worker timed out after #{elapsed_ms}ms; no report published")
-          @timeout_exit_status
-      end
-    after
-      File.rm_rf(stage_dir)
-      File.rm_rf(work_root)
+      {:error, reason} ->
+        IO.puts(:stderr, "Hering could not acquire publication lock: #{inspect(reason)}")
+        1
     end
   end
+
+  defp run_owned_controller(root, run_id, args) do
+    cover_dir = Path.join(root, "cover")
+    final_report = Path.join(cover_dir, "hering.json")
+    stage_dir = Path.join(cover_dir, ".hering-stage-#{run_id}")
+
+    cleanup_stale_stages(cover_dir)
+
+    case remove_stale_report(final_report) do
+      :ok ->
+        File.mkdir_p!(stage_dir)
+        work_root = Path.join(System.tmp_dir!(), "hering-worker-#{run_id}")
+        {build_dir, original_build_dir} = prepare_isolated_build(root, work_root)
+
+        env = [
+          {String.to_charlist(@worker_env), ~c"1"},
+          {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
+          {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
+          {String.to_charlist(@controller_pid_env), String.to_charlist(System.pid())},
+          {~c"MIX_ENV", ~c"test"},
+          {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)},
+          {String.to_charlist(@original_build_env), String.to_charlist(original_build_dir)}
+        ]
+
+        try do
+          case spawn_worker(args, root, env) do
+            {:ok, exit_status} ->
+              finish_controller(exit_status, run_id, stage_dir, final_report)
+
+            {:timeout, elapsed_ms} ->
+              IO.puts(
+                :stderr,
+                "Hering worker timed out after #{elapsed_ms}ms; no report published"
+              )
+
+              @timeout_exit_status
+          end
+        after
+          File.rm_rf(stage_dir)
+          File.rm_rf(work_root)
+        end
+
+      {:error, reason} ->
+        IO.puts(
+          :stderr,
+          "Hering could not remove stale report cover/hering.json: #{inspect(reason)}"
+        )
+
+        1
+    end
+  end
+
+  defp remove_stale_report(path) do
+    case File.rm(path) do
+      :ok -> :ok
+      {:error, :enoent} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp cleanup_stale_stages(cover_dir) do
+    cover_dir
+    |> Path.join(".hering-stage-*")
+    |> Path.wildcard(match_dot: true)
+    |> Enum.each(&File.rm_rf/1)
+
+    :ok
+  end
+
+  defp format_owner(owner) when is_map(owner) do
+    "pid #{owner["os_pid"] || "unknown"}, run #{owner["run_id"] || "unknown"}"
+  end
+
+  defp format_owner(other), do: inspect(other)
 
   @doc """
   Runs inside the disposable worker BEAM.
@@ -78,17 +143,20 @@ defmodule Hering.Execution.Worker do
   def run_worker(args) when is_list(args) do
     run_id = System.get_env(@run_id_env)
     stage_dir = System.get_env(@stage_env)
+    controller_pid = System.get_env(@controller_pid_env)
 
     # Remove controller markers before user tests run so a nested invocation is
     # not mistaken for this worker mode.
     System.delete_env(@worker_env)
     System.delete_env(@run_id_env)
     System.delete_env(@stage_env)
+    System.delete_env(@controller_pid_env)
 
     if not (is_binary(run_id) and is_binary(stage_dir)) do
       Mix.raise("Hering worker requires controller stage environment")
     end
 
+    start_controller_watchdog(controller_pid, stage_dir)
     File.mkdir_p!(stage_dir)
 
     try do
@@ -387,6 +455,32 @@ defmodule Hering.Execution.Worker do
           {timeout, ""} when timeout > 0 -> timeout
           _ -> raise ArgumentError, "invalid #{@timeout_env}: #{inspect(value)}"
         end
+    end
+  end
+
+  alias Hering.Execution.PublicationLock
+
+  defp start_controller_watchdog(nil, _stage_dir), do: :ok
+
+  defp start_controller_watchdog(controller_pid, stage_dir) when is_binary(controller_pid) do
+    case Integer.parse(String.trim(controller_pid)) do
+      {_pid, ""} ->
+        spawn(fn -> watch_controller(controller_pid, stage_dir) end)
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp watch_controller(controller_pid, stage_dir) do
+    Process.sleep(200)
+
+    if PublicationLock.process_alive?(controller_pid) do
+      watch_controller(controller_pid, stage_dir)
+    else
+      File.rm_rf(stage_dir)
+      System.halt(1)
     end
   end
 

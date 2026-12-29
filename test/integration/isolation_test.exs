@@ -5,6 +5,7 @@ defmodule Hering.IsolationTest do
   @moduletag timeout: 180_000
 
   alias Hering.{Report, Session}
+  alias Hering.Execution.PublicationLock
 
   defp hering_root, do: File.cwd!()
 
@@ -66,6 +67,161 @@ defmodule Hering.IsolationTest do
     assert is_map(report["completeness"])
     assert Report.validate!(report) == report
     report
+  end
+
+  defp stage_dirs(dir) do
+    dir
+    |> Path.join("cover/.hering-stage-*")
+    |> Path.wildcard(match_dot: true)
+  end
+
+  defp wait_until(fun, timeout \\ 30_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_wait_until(fun, deadline)
+  end
+
+  defp do_wait_until(fun, deadline) do
+    cond do
+      fun.() ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        flunk("condition not met before timeout")
+
+      true ->
+        Process.sleep(20)
+        do_wait_until(fun, deadline)
+    end
+  end
+
+  defp start_mix_hering_port(dir, env \\ []) do
+    elixir = System.find_executable("elixir")
+
+    env_vars =
+      [{~c"MIX_ENV", ~c"test"}] ++
+        Enum.map(env, fn {key, value} ->
+          {String.to_charlist(key), String.to_charlist(value)}
+        end)
+
+    Port.open({:spawn_executable, elixir}, [
+      :binary,
+      :exit_status,
+      :stderr_to_stdout,
+      {:args, ["-S", "mix", "hering"]},
+      {:cd, dir},
+      {:env, env_vars}
+    ])
+  end
+
+  defp await_port(port, timeout \\ 120_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    collect_port(port, [], deadline)
+  end
+
+  defp collect_port(port, acc, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, data}} ->
+        collect_port(port, [acc, data], deadline)
+
+      {^port, {:exit_status, status}} ->
+        close_port(port)
+        {status, IO.iodata_to_binary(acc)}
+    after
+      remaining ->
+        close_port(port)
+        {:timeout, IO.iodata_to_binary(acc)}
+    end
+  end
+
+  defp close_port(port) do
+    if Port.info(port) != nil, do: Port.close(port)
+    :ok
+  catch
+    _, _ -> :ok
+  end
+
+  defp barrier_project(name, opts \\ []) do
+    ready =
+      Path.join(
+        System.tmp_dir!(),
+        "hering_barrier_ready_#{name}_#{System.unique_integer([:positive])}"
+      )
+
+    release =
+      Path.join(
+        System.tmp_dir!(),
+        "hering_barrier_release_#{name}_#{System.unique_integer([:positive])}"
+      )
+
+    on_exit(fn ->
+      File.rm(ready)
+      File.rm(release)
+    end)
+
+    failing? = Keyword.get(opts, :failing, false)
+
+    extra_assert =
+      if failing? do
+        "assert false"
+      else
+        "assert true"
+      end
+
+    dir =
+      new_project(name, [
+        {"lib/counter.ex", "defmodule HeringIsoLock.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/barrier_test.exs",
+         """
+         defmodule HeringIsoLock.BarrierTest do
+           use ExUnit.Case, async: false
+
+           test "barrier" do
+             assert HeringIsoLock.Counter.value() == :ok
+             File.write!(#{inspect(ready)}, "ready")
+
+             wait = fn wait ->
+               if File.exists?(#{inspect(release)}) do
+                 :ok
+               else
+                 Process.sleep(10)
+                 wait.(wait)
+               end
+             end
+
+             wait.(wait)
+             #{extra_assert}
+           end
+         end
+         """}
+      ])
+
+    {dir, ready, release}
+  end
+
+  defp await_output(port, marker, timeout \\ 15_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    await_output_loop(port, marker, [], deadline)
+  end
+
+  defp await_output_loop(port, marker, acc, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, data}} ->
+        output = IO.iodata_to_binary([acc, data])
+
+        if String.contains?(output, marker),
+          do: output,
+          else: await_output_loop(port, marker, [acc, data], deadline)
+
+      {^port, {:exit_status, status}} ->
+        flunk("holder exited early with #{status}: #{IO.iodata_to_binary(acc)}")
+    after
+      remaining ->
+        flunk("holder did not emit #{marker}: #{IO.iodata_to_binary(acc)}")
+    end
   end
 
   test "parallel same-module workers are isolated and leave the caller VM untouched" do
@@ -206,6 +362,8 @@ defmodule Hering.IsolationTest do
     assert elapsed < 15_000
     assert output =~ ~r/time.*out/i
     refute File.exists?(report_path(dir))
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
 
     good_dir =
       new_project("after_timeout", [
@@ -226,6 +384,8 @@ defmodule Hering.IsolationTest do
     {good_output, good_status} = run_mix_hering(good_dir)
     assert good_status == 0, good_output
     read_report!(good_dir)
+    refute File.dir?(PublicationLock.lock_path(good_dir))
+    assert stage_dirs(good_dir) == []
   end
 
   test "worker crash and partial compilation do not publish stale reports and later runs recover" do
@@ -249,6 +409,8 @@ defmodule Hering.IsolationTest do
     {crash_output, crash_status} = run_mix_hering(crash_dir)
     assert crash_status == 3, crash_output
     refute File.exists?(report_path(crash_dir))
+    refute File.dir?(PublicationLock.lock_path(crash_dir))
+    assert stage_dirs(crash_dir) == []
 
     partial_dir =
       new_project("partial", [
@@ -262,6 +424,8 @@ defmodule Hering.IsolationTest do
     assert partial_status != 0, partial_output
     refute File.exists?(report_path(partial_dir))
     assert partial_output =~ ~r/compile|syntax|error/i
+    refute File.dir?(PublicationLock.lock_path(partial_dir))
+    assert stage_dirs(partial_dir) == []
 
     good_dir =
       new_project("after_crash", [
@@ -282,6 +446,232 @@ defmodule Hering.IsolationTest do
     {good_output, good_status} = run_mix_hering(good_dir)
     assert good_status == 0, good_output
     read_report!(good_dir)
+    refute File.dir?(PublicationLock.lock_path(good_dir))
+    assert stage_dirs(good_dir) == []
+  end
+
+  test "parallel same-project controller fails busy without touching owner report or stage" do
+    {dir, ready, release} = barrier_project("same_project")
+    stale = write_stale_report!(dir)
+    port = start_mix_hering_port(dir)
+
+    try do
+      assert wait_until(fn ->
+               File.exists?(ready) and File.dir?(PublicationLock.lock_path(dir)) and
+                 length(stage_dirs(dir)) == 1
+             end)
+
+      refute File.exists?(stale)
+      stages = stage_dirs(dir)
+      owner = PublicationLock.owner(dir)
+      assert is_binary(owner["run_id"])
+
+      {contender_output, contender_status} = run_mix_hering(dir)
+
+      assert contender_status == 75, contender_output
+      assert contender_output =~ "cover/hering.json is busy"
+      assert File.exists?(ready)
+      refute File.exists?(stale)
+      assert stage_dirs(dir) == stages
+      assert File.dir?(PublicationLock.lock_path(dir))
+      assert PublicationLock.owner(dir)["run_id"] == owner["run_id"]
+
+      File.write!(release, "go")
+      {owner_status, owner_output} = await_port(port)
+      assert owner_status == 0, owner_output
+      assert owner_output =~ "Hering coverage report: cover/hering.json"
+
+      report = read_report!(dir)
+      assert Enum.any?(report["sites"], &(&1["kind"] == "function" and &1["hits"] == 1))
+      refute File.dir?(PublicationLock.lock_path(dir))
+      assert stage_dirs(dir) == []
+    after
+      File.write(release, "go")
+      close_port(port)
+    end
+  end
+
+  test "failed concurrent controller cannot delete or replace owner report" do
+    {dir, ready, release} = barrier_project("failing_owner", failing: true)
+    stale = write_stale_report!(dir)
+    port = start_mix_hering_port(dir)
+
+    try do
+      assert wait_until(fn ->
+               File.exists?(ready) and File.dir?(PublicationLock.lock_path(dir)) and
+                 length(stage_dirs(dir)) == 1
+             end)
+
+      refute File.exists?(stale)
+      stages = stage_dirs(dir)
+      owner = PublicationLock.owner(dir)
+
+      {contender_output, contender_status} = run_mix_hering(dir)
+
+      assert contender_status == 75, contender_output
+      assert contender_output =~ "cover/hering.json is busy"
+      assert stage_dirs(dir) == stages
+      assert PublicationLock.owner(dir)["run_id"] == owner["run_id"]
+      refute File.exists?(report_path(dir))
+
+      File.write!(release, "go")
+      {owner_status, owner_output} = await_port(port)
+      assert owner_status != 0, owner_output
+      assert owner_output =~ "Failed" or owner_output =~ "failure"
+
+      report = read_report!(dir)
+      assert Enum.any?(report["sites"], &(&1["kind"] == "function" and &1["hits"] == 1))
+      refute File.dir?(PublicationLock.lock_path(dir))
+      assert stage_dirs(dir) == []
+    after
+      File.write(release, "go")
+      close_port(port)
+    end
+  end
+
+  test "concurrent controller cannot take over staged publication during finalization" do
+    dir =
+      new_project("finalization_holder", [
+        {"lib/counter.ex",
+         "defmodule HeringIsoFinalizationHolder.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/placeholder_test.exs",
+         """
+         defmodule HeringIsoFinalizationHolderTest do
+           use ExUnit.Case, async: true
+
+           test "placeholder" do
+             assert HeringIsoFinalizationHolder.Counter.value() == :ok
+           end
+         end
+         """}
+      ])
+
+    release =
+      Path.join(
+        System.tmp_dir!(),
+        "hering_holder_release_#{System.unique_integer([:positive])}"
+      )
+
+    on_exit(fn -> File.rm(release) end)
+
+    ebin = Application.app_dir(:hering, "ebin")
+
+    script =
+      ~S'''
+      root = System.cwd()
+      {:ok, lock} = Hering.Execution.PublicationLock.acquire(root, "holder_finalization")
+      stage = Path.join([root, "cover", ".hering-stage-holder_finalization"])
+      File.mkdir_p!(stage)
+      File.write!(Path.join(stage, "status.json"), "{\"run_id\":\"holder_finalization\",\"state\":\"report_ready\"}\n")
+      File.write!(Path.join(stage, "hering.json"), "{\"owner\":\"holder\"}\n")
+      IO.puts("HOLDER_READY")
+
+      wait = fn wait ->
+        if File.exists?(RELEASE_FILE) do
+          :ok
+        else
+          Process.sleep(10)
+          wait.(wait)
+        end
+      end
+
+      wait.(wait)
+      Hering.Execution.PublicationLock.release(lock)
+      IO.puts("HOLDER_DONE")
+      '''
+      |> String.replace("RELEASE_FILE", inspect(release))
+
+    holder =
+      Port.open({:spawn_executable, System.find_executable("elixir")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:args, ["-pa", ebin, "-e", script]},
+        {:cd, dir}
+      ])
+
+    try do
+      holder_output = await_output(holder, "HOLDER_READY")
+      assert holder_output =~ "HOLDER_READY"
+
+      lock = PublicationLock.lock_path(dir)
+      stage = Path.join([dir, "cover/.hering-stage-holder_finalization"])
+      status_before = File.read!(Path.join(stage, "status.json"))
+      assert PublicationLock.owner(dir)["run_id"] == "holder_finalization"
+
+      {contender_output, contender_status} = run_mix_hering(dir)
+
+      assert contender_status == 75, contender_output
+      assert contender_output =~ "cover/hering.json is busy"
+      assert File.read!(Path.join(stage, "status.json")) == status_before
+      assert File.read!(Path.join(stage, "hering.json")) == ~s({"owner":"holder"}\n)
+      assert File.dir?(lock)
+      assert PublicationLock.owner(dir)["run_id"] == "holder_finalization"
+      refute File.exists?(report_path(dir))
+
+      File.write!(release, "go")
+      {holder_status, holder_final_output} = await_port(holder)
+      assert holder_status == 0, holder_final_output
+      assert holder_final_output =~ "HOLDER_DONE"
+      refute File.dir?(lock)
+    after
+      File.write(release, "go")
+      close_port(holder)
+    end
+  end
+
+  test "controller crash releases publication ownership and prevents orphan publication" do
+    {dir, ready, release} = barrier_project("crash_controller")
+    port = start_mix_hering_port(dir)
+
+    try do
+      assert wait_until(fn ->
+               File.exists?(ready) and File.dir?(PublicationLock.lock_path(dir)) and
+                 length(stage_dirs(dir)) == 1
+             end)
+
+      owner = PublicationLock.owner(dir)
+      controller_pid = owner["os_pid"]
+      assert is_binary(controller_pid)
+
+      {_kill_output, 0} = System.cmd("kill", ["-KILL", controller_pid])
+      {controller_status, _output} = await_port(port)
+      assert controller_status != 0
+      refute File.exists?(report_path(dir))
+      assert File.dir?(PublicationLock.lock_path(dir))
+
+      # The worker watchdog removes the orphan's staging directory and halts it
+      # deterministically after the controller disappears.
+      assert wait_until(fn -> stage_dirs(dir) == [] end)
+
+      new_source =
+        "defmodule HeringIsoLock.Counter do\n  def value, do: :ok\n  def extra, do: :extra\nend\n"
+
+      File.write!(Path.join(dir, "lib/counter.ex"), new_source)
+      File.write!(release, "go")
+
+      {recovery_output, recovery_status} = run_mix_hering(dir)
+      assert recovery_status == 0, recovery_output
+
+      report = read_report!(dir)
+      hash = Base.encode16(:crypto.hash(:sha256, new_source), case: :lower)
+
+      assert Enum.any?(
+               report["files"],
+               &(&1["path"] == "lib/counter.ex" and &1["sha256"] == hash)
+             )
+
+      assert Enum.any?(
+               report["sites"],
+               &(&1["kind"] == "function" and &1["line"] == 3 and &1["hits"] == 0)
+             )
+
+      refute File.dir?(PublicationLock.lock_path(dir))
+      assert stage_dirs(dir) == []
+    after
+      File.write!(release, "go")
+      close_port(port)
+    end
   end
 
   test "thrown fixture is reported as a caught error and leaves no module loaded" do
