@@ -306,7 +306,7 @@ defmodule Hering.DecisionTest do
 
       baseline =
         exception_message(fn ->
-          flag = false
+          flag = Process.get(:hering_missing_flag)
 
           cond do
             flag -> :x

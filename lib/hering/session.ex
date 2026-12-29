@@ -27,13 +27,13 @@ defmodule Hering.Session do
   The caller is responsible for invoking `Session.finish/2` or
   `Session.stop/1` afterwards.
   """
-  @spec start_fixture(Path.t()) :: {:ok, t()} | {:error, term()}
-  def start_fixture(path) when is_binary(path) do
+  @spec start_fixture(Path.t(), keyword()) :: {:ok, t()} | {:error, term()}
+  def start_fixture(path, opts \\ []) when is_binary(path) do
     abs = Path.expand(path)
 
     with {:ok, source} <- read_file(abs),
          {:ok, rel} <- relative_path(abs) do
-      start_source(source, rel, abs)
+      start_source(source, rel, abs, opts)
     end
   end
 
@@ -41,48 +41,56 @@ defmodule Hering.Session do
   Instruments and compiles `source` as if it lived at the project-relative
   path `file`.
   """
-  @spec start_source(binary(), String.t()) :: {:ok, t()} | {:error, term()}
-  def start_source(source, file) when is_binary(source) and is_binary(file) do
-    start_source(source, file, file)
+  @spec start_source(binary(), String.t(), keyword()) :: {:ok, t()} | {:error, term()}
+  def start_source(source, file, opts \\ []) when is_binary(source) and is_binary(file) do
+    start_source(source, file, file, opts)
   end
 
-  defp start_source(source, file, compile_file) do
+  defp start_source(source, file, compile_file, opts) do
     with {:ok, file_entry} <- file_entry(file, source),
          token = Runtime.new_token(),
          {:ok, instrumented} <- Instrumenter.instrument(source, file, token) do
-      ids =
-        instrumented.sites
-        |> Enum.reject(&(&1["kind"] == "line"))
-        |> Enum.map(& &1["id"])
-
-      purge_module(instrumented.module)
-
-      try do
-        {:ok, run} = Runtime.start(ids, token: token)
-
-        case compile(Instrumenter.to_compilable(instrumented.ast), compile_file) do
-          {:ok, module} when module == instrumented.module ->
-            {:ok,
-             %{
-               module: module,
-               run: run,
-               sites: instrumented.sites,
-               unsupported: instrumented.unsupported,
-               file_entry: file_entry,
-               abs_path: compile_file
-             }}
-
-          {:ok, other} ->
-            Runtime.stop(run)
-            {:error, {:unexpected_module, other, instrumented.module}}
-
-          {:error, reason} ->
-            Runtime.stop(run)
-            {:error, reason}
-        end
-      rescue
-        exception -> {:error, {:start_error, exception}}
+      if Keyword.get(opts, :strict, false) and instrumented.unsupported != [] do
+        {:error, {:unsupported, instrumented.unsupported}}
+      else
+        compile_instrumented(instrumented, token, compile_file, file_entry)
       end
+    end
+  end
+
+  defp compile_instrumented(instrumented, token, compile_file, file_entry) do
+    ids =
+      instrumented.sites
+      |> Enum.reject(&(&1["kind"] == "line"))
+      |> Enum.map(& &1["id"])
+
+    purge_module(instrumented.module)
+
+    try do
+      {:ok, run} = Runtime.start(ids, token: token)
+
+      case compile(Instrumenter.to_compilable(instrumented.ast), compile_file) do
+        {:ok, module} when module == instrumented.module ->
+          {:ok,
+           %{
+             module: module,
+             run: run,
+             sites: instrumented.sites,
+             unsupported: instrumented.unsupported,
+             file_entry: file_entry,
+             abs_path: compile_file
+           }}
+
+        {:ok, other} ->
+          Runtime.stop(run)
+          {:error, {:unexpected_module, other, instrumented.module}}
+
+        {:error, reason} ->
+          Runtime.stop(run)
+          {:error, reason}
+      end
+    rescue
+      exception -> {:error, {:start_error, exception}}
     end
   end
 
@@ -133,9 +141,10 @@ defmodule Hering.Session do
   Runs `scenario` through the fixture's `run/1` and returns the canonical
   report including the semantic `result`.
   """
-  @spec run_fixture(Path.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def run_fixture(path, scenario) when is_binary(path) and is_binary(scenario) do
-    case start_fixture(path) do
+  @spec run_fixture(Path.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def run_fixture(path, scenario, opts \\ [])
+      when is_binary(path) and is_binary(scenario) do
+    case start_fixture(path, opts) do
       {:ok, session} ->
         try do
           result = apply(session.module, :run, [scenario])
