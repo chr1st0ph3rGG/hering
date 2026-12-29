@@ -131,21 +131,62 @@ cannot be disproved by validating JSON alone.
      file sets, source hashes, site inventories or `unsupported`/`excluded`
      metadata are rejected with explicit error terms. Merge output is
      independent of shard order and drops the adapter-only `result` key.
-   - `Hering.Diff.evaluate/2` parses unified diffs (git or plain) with
-     hunk-count validation, evaluates added (`+`) lines against report sites at
-     a fixed 100% threshold and ignores removed (`-`) lines. Deleted files,
-     renames (with `old_path`), added files, files outside the report, diffs
-     without changed lines, changes without executable sites and multiline
-     decision spans are classified explicitly in `files[].classifications`
-     (`removed_file`, `renamed_file`, `added_file`, `not_in_report`,
-     `no_changed_lines`, `no_changed_executable_sites`,
-     `changed_executable_sites`, `multiline_decision_span`,
-     `no_changed_files`). A multiline decision span is reported when an added
-     line in a hunk has no site starting on it but has a preceding
-     `branch`/`condition` site in the same hunk; the nearest such decision
-     site is conservatively included in `changed_sites`. Malformed hunks raise
-     `ArgumentError`. Quoted git paths containing spaces are not decoded
-     (known parser limitation).
+   - `Hering.Diff.evaluate/2` and `evaluate/3` (options:
+     `out_of_scope_paths: [binary()]`, exact normalized project-relative
+     paths) validate the report with `Report.validate!/1` before parsing the
+     diff, parse git or plain unified diffs with strict hunk-count and path
+     validation, and apply a fixed 100% threshold to eligible changed sites on
+     added (`+`) lines. Removed (`-`) lines are never counted. Malformed,
+     truncated, garbage, unsafe/traversal, ambiguous quoted/escaped, missing
+     marker or inconsistent-path input raises `ArgumentError` (no silent
+     recovery); unsupported binary sections in scope are
+     `unsupported_binary_diff` incomplete failures.
+   - Scope rule: a section with added lines is in scope if its path is in the
+     report inventory or ends in `.ex`/`.exs` (including tests/scripts),
+     unless the exact normalized path is listed in `out_of_scope_paths`.
+     In-scope paths absent from the report fail closed as
+     `missing_changed_source` (no fabricated zero-hit site). Non-source/
+     absent files outside scope are `not_in_report` and not applicable;
+     explicit exclusions are `out_of_scope` and listed in
+     `out_of_scope_paths`; deletions are `removed_file`; diffs without added
+     lines are `no_changed_lines`; mapped files without executable sites on
+     added lines are `no_changed_executable_sites` (not 100% coverage).
+   - Any `unsupported` or `excluded` report entry in a touched in-scope file
+     conservatively makes the result incomplete (file-level rule because the
+     schema has no end spans), preserving the original line/column/kind/reason
+     in `failures` (`unsupported_in_changed_file`,
+     `excluded_in_changed_file`, with `original_reason`). Exact-path
+     `out_of_scope_paths` opt-out overrides this and is visible as
+     `out_of_scope` in file classifications; it never implies measured
+     coverage.
+   - Multiline decision heuristic is diagnostic only: an added non-trivial
+     line (not blank/`end`/comment) with no site starting on it but a
+     preceding `branch`/`condition` site in the same hunk includes the
+     nearest decision site for diagnostics, classifies
+     `multiline_decision_span`, and always adds an `ambiguous_decision_span`
+     incomplete failure (even when all mapped sites are covered).
+   - Result keys: existing `passed`, `threshold`, `summary`, `changed_sites`,
+     `uncovered`, `files`, `classifications` plus `status`
+     (`passed`/`failed`/`incomplete`/`not_applicable`), `complete`, sorted
+     `failures` (`path`, `reason`, optional `line`, `kind`, `site_id`,
+     `column`, `original_reason`) and `out_of_scope_paths`.
+     `passed` is true only for `status` `passed` or `not_applicable`;
+     `complete` is true iff no incomplete evidence was identified. Failure
+     reasons: `uncovered_changed_site`, `missing_changed_source`,
+     `unsupported_in_changed_file`, `excluded_in_changed_file`,
+     `ambiguous_decision_span`, `unsupported_binary_diff`. Incomplete
+     evidence dominates coverage misses (`incomplete` status, both failure
+     types preserved); `failed` has complete evidence with misses.
+     `not_applicable` has zero/null denominators and is never reported as
+     100%. Result is deterministic and independent of diff section order.
+   - Agent rule: only `status == "passed"` (measured complete success) or
+     explicitly accepted `"not_applicable"` permits a CI gate;
+     `"incomplete"` is always a blocker and `"failed"` is a coverage failure.
+     `complete: true` only means no identified incompleteness under this
+     declared report-relative policy; it is not proof of all source semantics.
+     Exact decision spans and post-image hash/source-freshness verification
+     remain future work (evaluate/2 cannot prove source freshness or detect
+     unreported macros/parse transforms from the diff and report alone).
 
 5. Strict execution: `Hering.Session.start_fixture/2` and `start_source/3`
    accept `strict: true`, which returns `{:error, {:unsupported, entries}}`
