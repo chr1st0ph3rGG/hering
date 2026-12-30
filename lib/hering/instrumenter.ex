@@ -52,6 +52,15 @@ defmodule Hering.Instrumenter do
   alias Hering.Site
 
   @definition_forms [:def, :defp, :defmacro, :defmacrop, :defmodule]
+  @quote_option_keys [
+    :unquote,
+    :bind_quoted,
+    :location,
+    :context,
+    :generated,
+    :line,
+    :column
+  ]
 
   @type instrumented :: %{
           ast: Macro.t(),
@@ -247,20 +256,25 @@ defmodule Hering.Instrumenter do
 
   # Quoted code is data and is not a runtime site. Runtime `quote` expressions
   # do execute their `unquote`/`unquote_splicing` arguments when the quoted
-  # AST is built, so those arguments are instrumented as normal expressions;
-  # the rest of the quoted body (including nested quotes) remains untouched.
+  # AST is built, so active arguments are instrumented as normal expressions;
+  # disabled unquotes and the rest of the quoted body remain untouched.
+  # Quote option/binding evaluation is handled separately from body traversal.
   defp walk({:quote, meta, args} = node, state) do
-    if is_list(args) and Context.runtime?(state.context) do
-      snapshot = Context.scope_snapshot(state.context)
-      {args, state} = walk_quoted(args, state)
-      state = %{state | context: Context.restore_scope(state.context, snapshot), tail: false}
-      {{:quote, meta, args}, state}
+    if is_list(args) do
+      if Context.runtime?(state.context) do
+        walk_runtime_quote(node, meta, args, state)
+      else
+        walk_compile_time_quote(node, meta, args, state)
+      end
     else
       {node, state}
     end
   end
 
-  defp walk({:@, _meta, _args} = node, state), do: {node, state}
+  defp walk({:@, _meta, args} = node, state) do
+    state = Enum.reduce(args, state, &report_compile_time_quotes(&1, &2))
+    {node, state}
+  end
 
   defp walk({directive, _meta, _args} = node, state)
        when directive in [:alias, :import, :require] do
@@ -1709,6 +1723,301 @@ defmodule Hering.Instrumenter do
   end
 
   defp alias_to_module(atom, _parent) when is_atom(atom), do: atom
+
+  defp walk_runtime_quote(node, meta, args, state) do
+    case parse_quote_shape(args) do
+      {:ok, shape} ->
+        case parse_quote_options(shape.options) do
+          {:ok, options} ->
+            snapshot = Context.scope_snapshot(state.context)
+            {args, state} = walk_quote_args(shape, options, state)
+
+            state = %{
+              state
+              | context: Context.restore_scope(state.context, snapshot),
+                tail: false
+            }
+
+            {{:quote, meta, args}, state}
+
+          :error ->
+            mark_quote_options_unknown(node, meta, state)
+        end
+
+      :error ->
+        mark_quote_options_unknown(node, meta, state)
+    end
+  end
+
+  defp walk_compile_time_quote(node, meta, args, state) do
+    {node, compile_time_quote_state(meta, args, state)}
+  end
+
+  defp compile_time_quote_state(meta, args, state) do
+    case parse_quote_shape(args) do
+      {:ok, shape} ->
+        case parse_quote_options(shape.options) do
+          {:ok, options} ->
+            if quote_has_compile_time_execution?(shape, options) do
+              reason =
+                "compile-time quote evaluation is not runtime-instrumented; reported unsupported"
+
+              state
+              |> add_unsupported_at("branch", meta, reason)
+              |> add_unsupported_at("condition", meta, reason)
+            else
+              state
+            end
+
+          :error ->
+            unknown_quote_options_state(meta, state)
+        end
+
+      :error ->
+        unknown_quote_options_state(meta, state)
+    end
+  end
+
+  defp report_compile_time_quotes({:quote, meta, args}, state) when is_list(args) do
+    compile_time_quote_state(meta, args, state)
+  end
+
+  defp report_compile_time_quotes({:quote, _meta, _args}, state), do: state
+
+  defp report_compile_time_quotes({form, _meta, args}, state) when is_list(args) do
+    state = report_compile_time_quotes(form, state)
+    Enum.reduce(args, state, &report_compile_time_quotes/2)
+  end
+
+  defp report_compile_time_quotes({left, right}, state) do
+    state = report_compile_time_quotes(left, state)
+    report_compile_time_quotes(right, state)
+  end
+
+  defp report_compile_time_quotes(list, state) when is_list(list) do
+    Enum.reduce(list, state, &report_compile_time_quotes/2)
+  end
+
+  defp report_compile_time_quotes(_other, state), do: state
+
+  defp mark_quote_options_unknown(node, meta, state) do
+    {node, unknown_quote_options_state(meta, state)}
+  end
+
+  defp unknown_quote_options_state(meta, state) do
+    reason =
+      "quote options cannot be resolved without expanding modules or macros; reported unsupported"
+
+    state
+    |> add_unsupported_at("branch", meta, reason)
+    |> add_unsupported_at("condition", meta, reason)
+    |> mark_unknown(["branch", "condition"])
+  end
+
+  defp parse_quote_shape([single]) when is_list(single) do
+    if keyword_pairs?(single) and Keyword.has_key?(single, :do) do
+      options = Enum.reject(single, fn {key, _value} -> key == :do end)
+
+      if valid_quote_option_keys?(options) do
+        {:ok,
+         %{
+           kind: :single,
+           list: single,
+           options: options,
+           body: Keyword.fetch!(single, :do)
+         }}
+      else
+        :error
+      end
+    else
+      :error
+    end
+  end
+
+  defp parse_quote_shape([options, body]) when is_list(options) and is_list(body) do
+    if keyword_pairs?(options) and keyword_pairs?(body) and valid_quote_option_keys?(options) and
+         Keyword.has_key?(body, :do) and Enum.all?(body, fn {key, _value} -> key == :do end) do
+      {:ok,
+       %{
+         kind: :two,
+         options_list: options,
+         body_list: body,
+         options: options,
+         body: Keyword.fetch!(body, :do)
+       }}
+    else
+      :error
+    end
+  end
+
+  defp parse_quote_shape(_args), do: :error
+
+  defp keyword_pairs?([]), do: true
+
+  defp keyword_pairs?(list) when is_list(list) do
+    Enum.all?(list, fn
+      {key, _value} when is_atom(key) -> true
+      _other -> false
+    end)
+  end
+
+  defp valid_quote_option_keys?(pairs) do
+    Enum.all?(pairs, fn {key, _value} -> key in @quote_option_keys end)
+  end
+
+  defp parse_quote_options(option_pairs) do
+    option_pairs
+    |> Enum.reduce_while(
+      {:ok, %{unquote: :default, bind_quoted?: false}},
+      fn
+        {:unquote, value}, {:ok, options} ->
+          case quote_boolean_literal(value) do
+            {:ok, boolean} -> {:cont, {:ok, %{options | unquote: boolean}}}
+            :error -> {:halt, :error}
+          end
+
+        {:bind_quoted, value}, {:ok, options} ->
+          if valid_bind_quoted?(value) do
+            {:cont, {:ok, %{options | bind_quoted?: true}}}
+          else
+            {:halt, :error}
+          end
+
+        {key, _value}, {:ok, options} when key in @quote_option_keys ->
+          {:cont, {:ok, options}}
+
+        _pair, _acc ->
+          {:halt, :error}
+      end
+    )
+    |> case do
+      {:ok, options} ->
+        cond do
+          options.bind_quoted? and options.unquote == true ->
+            :error
+
+          options.bind_quoted? ->
+            {:ok, %{options | unquote: false}}
+
+          options.unquote == :default ->
+            {:ok, %{options | unquote: true}}
+
+          true ->
+            {:ok, options}
+        end
+
+      :error ->
+        :error
+    end
+  end
+
+  defp quote_boolean_literal(value) do
+    case unwrap_hering_literal(value) do
+      true -> {:ok, true}
+      false -> {:ok, false}
+      _other -> :error
+    end
+  end
+
+  defp valid_bind_quoted?(value) do
+    case unwrap_hering_literal(value) do
+      list when is_list(list) -> keyword_pairs?(list)
+      _other -> false
+    end
+  end
+
+  defp unwrap_hering_literal({:__hering_literal__, _meta, [payload]}) do
+    unwrap_hering_literal(payload)
+  end
+
+  defp unwrap_hering_literal(other), do: other
+
+  defp walk_quote_args(%{kind: :single, list: list}, options, state) do
+    {list, state} =
+      Enum.map_reduce(list, state, fn
+        {:do, body} = pair, state ->
+          if options.unquote do
+            {body, state} = walk_quoted(body, state)
+            {{:do, body}, state}
+          else
+            {pair, state}
+          end
+
+        {:bind_quoted, value}, state ->
+          {value, state} = walk_bind_quoted_value(value, state)
+          {{:bind_quoted, value}, state}
+
+        pair, state ->
+          {pair, state}
+      end)
+
+    {[list], state}
+  end
+
+  defp walk_quote_args(
+         %{kind: :two, options_list: option_pairs, body_list: body_pairs},
+         options,
+         state
+       ) do
+    {option_pairs, state} = walk_quote_option_pairs(option_pairs, state)
+
+    {body_pairs, state} =
+      if options.unquote do
+        Enum.map_reduce(body_pairs, state, fn {key, body}, state ->
+          {body, state} = walk_quoted(body, state)
+          {{key, body}, state}
+        end)
+      else
+        {body_pairs, state}
+      end
+
+    {[option_pairs, body_pairs], state}
+  end
+
+  defp walk_quote_option_pairs(option_pairs, state) do
+    Enum.map_reduce(option_pairs, state, fn
+      {:bind_quoted, value}, state ->
+        {value, state} = walk_bind_quoted_value(value, state)
+        {{:bind_quoted, value}, state}
+
+      pair, state ->
+        {pair, state}
+    end)
+  end
+
+  defp walk_bind_quoted_value({:__hering_literal__, meta, [payload]}, state) do
+    {payload, state} = walk_bind_quoted_value(payload, state)
+    {{:__hering_literal__, meta, [payload]}, state}
+  end
+
+  defp walk_bind_quoted_value(list, state) when is_list(list) do
+    Enum.map_reduce(list, state, fn {name, expression}, state ->
+      {expression, state} = walk(expression, %{state | tail: false})
+      {{name, expression}, state}
+    end)
+  end
+
+  defp quote_has_compile_time_execution?(shape, options) do
+    options.bind_quoted? or (options.unquote and has_active_unquote?(shape.body))
+  end
+
+  defp has_active_unquote?({:unquote, _meta, [_expr]}), do: true
+  defp has_active_unquote?({:unquote_splicing, _meta, [_expr]}), do: true
+  defp has_active_unquote?({:quote, _meta, _args}), do: false
+
+  defp has_active_unquote?({form, _meta, args}) when is_list(args) do
+    has_active_unquote?(form) or Enum.any?(args, &has_active_unquote?/1)
+  end
+
+  defp has_active_unquote?({left, right}) do
+    has_active_unquote?(left) or has_active_unquote?(right)
+  end
+
+  defp has_active_unquote?(list) when is_list(list) do
+    Enum.any?(list, &has_active_unquote?/1)
+  end
+
+  defp has_active_unquote?(_other), do: false
 
   defp walk_quoted({:unquote, meta, [expr]}, state) do
     {expr, state} = walk_statement(expr, %{state | tail: false})

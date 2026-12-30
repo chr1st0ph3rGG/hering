@@ -623,6 +623,55 @@ defmodule Hering.FidelityTest do
       assert Enum.all?(report["sites"], &(not (&1["kind"] == "branch" and &1["line"] == 2)))
     end
 
+    test "compile-time quoted attribute and clean runtime unquote keep parity" do
+      source = """
+      defmodule HeringFidelity.QuoteAttributes do
+        @quoted (
+          quote unquote: false do
+            unquote(if true, do: :attr_a, else: :attr_b)
+          end
+        )
+
+        def quoted, do: @quoted
+
+        def runtime(flag) do
+          quote do
+            unquote(if flag, do: :runtime_a, else: :runtime_b)
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/fidelity_quote_attributes.ex"
+
+      report =
+        assert_same(source, file, HeringFidelity.QuoteAttributes, fn mod ->
+          {mod.quoted(), mod.runtime(true)}
+        end)
+
+      assert report["unsupported"] == []
+
+      assert Enum.filter(
+               report["sites"],
+               &(&1["kind"] in ["branch", "condition"] and &1["line"] == 4)
+             ) == []
+
+      assert line_hits(report, "branch", 12, "then") == 1
+      assert line_hits(report, "branch", 12, "else") == 0
+      assert line_hits(report, "condition", 12, "true") == 1
+      assert line_hits(report, "condition", 12, "false") == 0
+
+      report_false =
+        assert_same(source, file, HeringFidelity.QuoteAttributes, fn mod ->
+          {mod.quoted(), mod.runtime(false)}
+        end)
+
+      assert line_hits(report_false, "branch", 12, "then") == 0
+      assert line_hits(report_false, "branch", 12, "else") == 1
+      assert line_hits(report_false, "condition", 12, "false") == 1
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
     test "remote and imported macros inspecting AST receive untouched arguments" do
       remote = """
       defmodule HeringCtxFixtures.RemoteMacroTarget do

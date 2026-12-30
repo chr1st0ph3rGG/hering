@@ -1476,4 +1476,398 @@ defmodule HeringWP27.ScopeOperatorRegressionTest do
       assert completeness(report)["condition"] == "unknown"
     end
   end
+
+  describe "WP30 quote options and unquote semantics" do
+    test "quote unquote: false preserves quoted AST and allocates no decision sites" do
+      source = """
+      defmodule HeringWP30.UnquoteFalse do
+        def quoted do
+          quote unquote: false do
+            unquote(if true, do: :unquote_false_a, else: :unquote_false_b)
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_unquote_false.ex"
+      quoted_line = line_of(source, "unquote(if true, do: :unquote_false_a")
+
+      expected = baseline(source, HeringWP30.UnquoteFalse, fn mod -> mod.quoted() end)
+      {actual, report} = instrumented(source, file, fn mod -> mod.quoted() end)
+
+      assert actual == expected
+      assert {:ok, {:unquote, _, [{:if, _, _}]}} = actual
+      assert sites_on_line(report, "branch", quoted_line) == []
+      assert sites_on_line(report, "condition", quoted_line) == []
+      assert report["unsupported"] == []
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "quote bind_quoted disables unquote and preserves quoted AST" do
+      source = """
+      defmodule HeringWP30.BindDisabled do
+        def quoted(value) do
+          quote bind_quoted: [value: value] do
+            unquote(if true, do: :bind_disabled_a, else: :bind_disabled_b)
+            value
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_bind_disabled.ex"
+      unquote_line = line_of(source, "unquote(if true, do: :bind_disabled_a")
+
+      expected = baseline(source, HeringWP30.BindDisabled, fn mod -> mod.quoted(:bound) end)
+      {actual, report} = instrumented(source, file, fn mod -> mod.quoted(:bound) end)
+
+      assert actual == expected
+      assert sites_on_line(report, "branch", unquote_line) == []
+      assert sites_on_line(report, "condition", unquote_line) == []
+      assert report["unsupported"] == []
+      assert completeness(report)["branch"] == "complete"
+      assert completeness(report)["condition"] == "complete"
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "quote unquote: true instruments active unquotes with exact hits" do
+      source = """
+      defmodule HeringWP30.ExplicitTrue do
+        def quoted(flag) do
+          quote unquote: true do
+            unquote(if flag, do: :explicit_a, else: :explicit_b)
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_explicit_true.ex"
+      line = line_of(source, "unquote(if flag, do: :explicit_a")
+
+      report_true =
+        assert_same(source, file, HeringWP30.ExplicitTrue, fn mod -> mod.quoted(true) end)
+
+      assert report_true["unsupported"] == []
+      assert line_hits(report_true, "branch", line, "then") == 1
+      assert line_hits(report_true, "branch", line, "else") == 0
+      assert line_hits(report_true, "condition", line, "true") == 1
+      assert line_hits(report_true, "condition", line, "false") == 0
+      assert completeness(report_true)["branch"] == "complete"
+      assert completeness(report_true)["condition"] == "complete"
+
+      report_false =
+        assert_same(source, file, HeringWP30.ExplicitTrue, fn mod -> mod.quoted(false) end)
+
+      assert line_hits(report_false, "branch", line, "then") == 0
+      assert line_hits(report_false, "branch", line, "else") == 1
+      assert line_hits(report_false, "condition", line, "true") == 0
+      assert line_hits(report_false, "condition", line, "false") == 1
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "executable bind_quoted values run once in order and instrument decisions" do
+      source = """
+      defmodule HeringWP30.BindEffects do
+        def quoted(flag) do
+          Process.put(:wp30_binding_log, [])
+
+          ast =
+            quote bind_quoted: [
+              first: (
+                Process.put(:wp30_binding_log, Process.get(:wp30_binding_log) ++ [:first])
+                if flag, do: :first_yes, else: :first_no
+              ),
+              second: (
+                Process.put(:wp30_binding_log, Process.get(:wp30_binding_log) ++ [:second])
+                if flag, do: :second_yes, else: :second_no
+              )
+            ] do
+              {first, second}
+            end
+
+          {ast, Process.get(:wp30_binding_log)}
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_bind_effects.ex"
+      first_line = line_of(source, "if flag, do: :first_yes")
+      second_line = line_of(source, "if flag, do: :second_yes")
+
+      expected = baseline(source, HeringWP30.BindEffects, fn mod -> mod.quoted(true) end)
+      assert {:ok, {_ast, [:first, :second]}} = expected
+      {actual, report_true} = instrumented(source, file, fn mod -> mod.quoted(true) end)
+      assert actual == expected
+
+      for line <- [first_line, second_line] do
+        assert line_hits(report_true, "branch", line, "then") == 1
+        assert line_hits(report_true, "branch", line, "else") == 0
+        assert line_hits(report_true, "condition", line, "true") == 1
+        assert line_hits(report_true, "condition", line, "false") == 0
+      end
+
+      assert report_true["unsupported"] == []
+
+      expected_false = baseline(source, HeringWP30.BindEffects, fn mod -> mod.quoted(false) end)
+      assert {:ok, {_ast, [:first, :second]}} = expected_false
+      {actual_false, report_false} = instrumented(source, file, fn mod -> mod.quoted(false) end)
+      assert actual_false == expected_false
+
+      for line <- [first_line, second_line] do
+        assert line_hits(report_false, "branch", line, "then") == 0
+        assert line_hits(report_false, "branch", line, "else") == 1
+        assert line_hits(report_false, "condition", line, "true") == 0
+        assert line_hits(report_false, "condition", line, "false") == 1
+      end
+
+      assert completeness(report_true)["branch"] == "complete"
+      assert completeness(report_true)["condition"] == "complete"
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "active unquote_splicing instruments its expression" do
+      source = """
+      defmodule HeringWP30.Splicing do
+        def quoted(flag) do
+          quote do
+            [
+              unquote_splicing(
+                if flag, do: [:left, :right], else: [:fallback]
+              )
+            ]
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_splicing.ex"
+      line = line_of(source, "if flag, do: [:left, :right]")
+
+      report_true =
+        assert_same(source, file, HeringWP30.Splicing, fn mod -> mod.quoted(true) end)
+
+      assert report_true["unsupported"] == []
+      assert line_hits(report_true, "branch", line, "then") == 1
+      assert line_hits(report_true, "branch", line, "else") == 0
+      assert line_hits(report_true, "condition", line, "true") == 1
+      assert line_hits(report_true, "condition", line, "false") == 0
+
+      report_false =
+        assert_same(source, file, HeringWP30.Splicing, fn mod -> mod.quoted(false) end)
+
+      assert line_hits(report_false, "branch", line, "then") == 0
+      assert line_hits(report_false, "branch", line, "else") == 1
+      assert line_hits(report_false, "condition", line, "false") == 1
+      assert completeness(report_true)["branch"] == "complete"
+      assert completeness(report_true)["condition"] == "complete"
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "nested quote levels and escapes preserve AST and effective unquote mode" do
+      source = """
+      defmodule HeringWP30.NestedQuotes do
+        def nested_data do
+          quote do
+            quote do
+              unquote(if true, do: :nested_a, else: :nested_b)
+            end
+          end
+        end
+
+        def escaped(flag) do
+          quote do
+            unquote(
+              quote do
+                unquote(if flag, do: :escaped_a, else: :escaped_b)
+              end
+            )
+          end
+        end
+
+        def escaped_inner_disabled do
+          quote do
+            unquote(
+              quote unquote: false do
+                unquote(if true, do: :disabled_a, else: :disabled_b)
+              end
+            )
+          end
+        end
+
+        def outer_disabled do
+          quote unquote: false do
+            unquote(
+              quote do
+                unquote(if true, do: :outer_disabled_a, else: :outer_disabled_b)
+              end
+            )
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_nested_quotes.ex"
+      nested_line = line_of(source, "unquote(if true, do: :nested_a")
+      escaped_line = line_of(source, "unquote(if flag, do: :escaped_a")
+      inner_disabled_line = line_of(source, "unquote(if true, do: :disabled_a")
+      outer_disabled_line = line_of(source, "unquote(if true, do: :outer_disabled_a")
+
+      expected_data = baseline(source, HeringWP30.NestedQuotes, fn mod -> mod.nested_data() end)
+
+      {actual_data, report_data} =
+        instrumented(source, file, fn mod -> mod.nested_data() end)
+
+      assert actual_data == expected_data
+      assert sites_on_line(report_data, "branch", nested_line) == []
+      assert sites_on_line(report_data, "condition", nested_line) == []
+      assert report_data["unsupported"] == []
+      assert completeness(report_data)["branch"] == "complete"
+
+      expected_escaped =
+        baseline(source, HeringWP30.NestedQuotes, fn mod -> mod.escaped(true) end)
+
+      {actual_escaped, report_escaped} =
+        instrumented(source, file, fn mod -> mod.escaped(true) end)
+
+      assert actual_escaped == expected_escaped
+      assert line_hits(report_escaped, "branch", escaped_line, "then") == 1
+      assert line_hits(report_escaped, "branch", escaped_line, "else") == 0
+      assert line_hits(report_escaped, "condition", escaped_line, "true") == 1
+      assert report_escaped["unsupported"] == []
+
+      expected_inner_disabled =
+        baseline(source, HeringWP30.NestedQuotes, fn mod -> mod.escaped_inner_disabled() end)
+
+      {actual_inner_disabled, report_inner_disabled} =
+        instrumented(source, file, fn mod -> mod.escaped_inner_disabled() end)
+
+      assert actual_inner_disabled == expected_inner_disabled
+      assert sites_on_line(report_inner_disabled, "branch", inner_disabled_line) == []
+      assert sites_on_line(report_inner_disabled, "condition", inner_disabled_line) == []
+      assert report_inner_disabled["unsupported"] == []
+
+      expected_outer_disabled =
+        baseline(source, HeringWP30.NestedQuotes, fn mod -> mod.outer_disabled() end)
+
+      {actual_outer_disabled, report_outer_disabled} =
+        instrumented(source, file, fn mod -> mod.outer_disabled() end)
+
+      assert actual_outer_disabled == expected_outer_disabled
+      assert sites_on_line(report_outer_disabled, "branch", outer_disabled_line) == []
+      assert sites_on_line(report_outer_disabled, "condition", outer_disabled_line) == []
+      assert report_outer_disabled["unsupported"] == []
+      assert {:ok, _session} = Session.start_source(source, file, strict: true)
+    end
+
+    test "unresolvable quote options leave AST untouched and report unknown evidence" do
+      source = """
+      defmodule HeringWP30.UnknownOptions do
+        @quote_options [unquote: false]
+
+        def quoted do
+          quote @quote_options do
+            unquote(if true, do: :unknown_a, else: :unknown_b)
+          end
+        end
+      end
+      """
+
+      file = "test/fixtures/wp30_unknown_options.ex"
+      quote_line = line_of(source, "quote @quote_options")
+      unquote_line = line_of(source, "unquote(if true, do: :unknown_a")
+
+      expected = baseline(source, HeringWP30.UnknownOptions, fn mod -> mod.quoted() end)
+      {actual, report} = instrumented(source, file, fn mod -> mod.quoted() end)
+
+      assert actual == expected
+      assert sites_on_line(report, "branch", unquote_line) == []
+      assert sites_on_line(report, "condition", unquote_line) == []
+      assert unsupported_lines(report, "branch", "quote options") == [quote_line]
+      assert unsupported_lines(report, "condition", "quote options") == [quote_line]
+      assert completeness(report)["branch"] == "unknown"
+      assert completeness(report)["condition"] == "unknown"
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, file, strict: true)
+
+      refute entries == []
+    end
+
+    test "compile-time quote in a module attribute reports unsupported evidence without mutation" do
+      source = """
+      defmodule HeringWP30.CompileTimeAttributeQuote do
+        @quoted (
+          quote do
+            unquote(if true, do: :attr_compile_a, else: :attr_compile_b)
+          end
+        )
+
+        def quoted, do: @quoted
+      end
+      """
+
+      file = "test/fixtures/wp30_compile_time_attribute_quote.ex"
+      quote_line = line_of(source, "quote do")
+      if_line = line_of(source, "unquote(if true, do: :attr_compile_a")
+
+      expected =
+        baseline(source, HeringWP30.CompileTimeAttributeQuote, fn mod -> mod.quoted() end)
+
+      {actual, report} = instrumented(source, file, fn mod -> mod.quoted() end)
+
+      assert actual == expected
+      assert sites_on_line(report, "branch", if_line) == []
+      assert sites_on_line(report, "condition", if_line) == []
+      assert unsupported_lines(report, "branch", "compile-time quote") == [quote_line]
+      assert unsupported_lines(report, "condition", "compile-time quote") == [quote_line]
+      assert completeness(report)["branch"] == "incomplete"
+      assert completeness(report)["condition"] == "incomplete"
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, file, strict: true)
+
+      refute entries == []
+    end
+
+    test "compile-time quote with active unquote reports unsupported evidence" do
+      source = """
+      defmodule HeringWP30.CompileTimeQuote do
+        quote do
+          unquote(if true, do: :compile_a, else: :compile_b)
+        end
+
+        def run, do: :ok
+      end
+      """
+
+      file = "test/fixtures/wp30_compile_time_quote.ex"
+      quote_line = line_of(source, "quote do")
+      if_line = line_of(source, "unquote(if true, do: :compile_a")
+
+      expected = baseline(source, HeringWP30.CompileTimeQuote, fn mod -> mod.run() end)
+      {actual, report} = instrumented(source, file, fn mod -> mod.run() end)
+
+      assert actual == expected
+      assert sites_on_line(report, "branch", if_line) == []
+      assert sites_on_line(report, "condition", if_line) == []
+      assert unsupported_lines(report, "branch", "compile-time quote") == [quote_line]
+      assert unsupported_lines(report, "condition", "compile-time quote") == [quote_line]
+      assert completeness(report)["branch"] == "incomplete"
+      assert completeness(report)["condition"] == "incomplete"
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, file, strict: true)
+
+      refute entries == []
+    end
+  end
 end
