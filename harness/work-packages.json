@@ -327,6 +327,32 @@
       "interfaces": "Preserve mix hering and default cover/hering.json; cross-process exclusive publication ownership; same-target contender fails explicitly with nonzero conflict status without mutation",
       "acceptance": "Follow docs/superpowers/plans/2026-12-29-hering-runtime-worker-followups.md WP25. Real separate OS BEAM controllers sharing one project directory cannot delete, overwrite or publish each other's report or stage; ownership spans pre-run stale cleanup through publication and cleanup; deterministic barrier tests for conflicts, failing tests, timeout and controller crash; subsequent run recovers safely, no stale lock or orphan publisher; separate-project parallel runs still pass; existing report/exit semantics preserved.",
       "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP26",
+      "priority": "P0",
+      "title": "Bounded compiler-assisted instrumentation feasibility spike",
+      "depends": [
+        "WP18",
+        "WP19",
+        "WP20"
+      ],
+      "paths": "experiments/compiler_integration/; docs/adr/0004-compiler-assisted-instrumentation.md; docs/superpowers/plans/2026-12-30-hering-compiler-integration.md",
+      "interfaces": "Research only; standalone executable Elixir spike; public compiler environment APIs and observational tracers; proposed GO/NO-GO/BLOCKED ADR",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-compiler-integration.md WP26. Timeboxed four-hour active investigation; reproduce specified scope/operator findings; test actual compiler-backed resolution, raw macro argument shape, one compile-time execution, exact source spans, independent hit inventory, exceptions, short circuit and tail calls on both CI pairs. No production changes or full ecosystem benchmarks. Reproducible GO/NO-GO/BLOCKED decision, evidence and owner review; no automatic migration.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP27",
+      "priority": "P0",
+      "title": "Implement owner-approved instrumentation architecture decision",
+      "depends": [
+        "WP26"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/instrumentation/; lib/hering/mix_adapter.ex and lib/hering/session.ex only if required; test/hering/; test/integration/; docs/SUPPORT.md; docs/adr/0004-compiler-assisted-instrumentation.md",
+      "interfaces": "Preserve existing instrumentation, session, adapter, CLI and canonical report APIs; explicit owner approval after WP26 is mandatory",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-compiler-integration.md WP27. Execute only approved GO migration or approved conservative NO-GO fallback; BLOCKED stops. Real red-green regression tests, no scope leakage or speculative macro/operator rewrites, preserve supported exact coverage and source IDs, user semantics and one normal build; strict rejects unknown. All existing ordinary gates on both runtime pairs, no full ecosystem benchmark; independent acceptance, no automatic follow-up.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
 }
