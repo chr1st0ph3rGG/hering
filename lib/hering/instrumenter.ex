@@ -860,7 +860,8 @@ defmodule Hering.Instrumenter do
            right_meta,
            "macro expansion is not instrumented; call reported unsupported"
          )
-         |> mark_unknown(["condition"])}
+         |> mark_unknown(["condition"])
+         |> mark_scope_opaque()}
 
       {:unknown_macro, right_meta} ->
         mark_unknown_macro_call(node, right_meta, state)

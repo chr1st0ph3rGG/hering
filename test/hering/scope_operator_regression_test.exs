@@ -113,6 +113,20 @@ defmodule HeringWP29Fixtures.ScopeInjectionMacro do
       import HeringWP27Fixtures.CustomIf, only: [if: 2]
     end
   end
+
+  defmacro inject_scope(_value) do
+    quote do
+      import Kernel, except: [if: 2]
+      import HeringWP27Fixtures.CustomIf, only: [if: 2]
+    end
+  end
+end
+
+defmodule HeringWP29Fixtures.PipeArgMarker do
+  def mark(value) do
+    Process.put(:hering_wp37_arg_evals, Process.get(:hering_wp37_arg_evals, 0) + 1)
+    value
+  end
 end
 
 defmodule HeringWP27.ScopeOperatorRegressionTest do
@@ -1445,6 +1459,164 @@ defmodule HeringWP27.ScopeOperatorRegressionTest do
                Session.start_source(source, "test/fixtures/wp29_use_scope.ex", strict: true)
 
       refute entries == []
+    end
+
+    test "known macro pipeline preserves opaque scope and raw arguments" do
+      source = """
+      defmodule HeringWP29.PipeScopeInjection do
+        require HeringWP29Fixtures.ScopeInjectionMacro
+
+        def direct(x) do
+          HeringWP29Fixtures.ScopeInjectionMacro.inject_scope(HeringWP29Fixtures.PipeArgMarker.mark(x))
+          if(x, do: :yes, else: :no)
+        end
+
+        def piped(x) do
+          HeringWP29Fixtures.PipeArgMarker.mark(x) |> HeringWP29Fixtures.ScopeInjectionMacro.inject_scope()
+          if(x, do: :yes, else: :no)
+        end
+      end
+      """
+
+      direct_macro_line = line_of(source, "def direct")
+
+      direct_macro_call_line =
+        line_of(source, "inject_scope(HeringWP29Fixtures.PipeArgMarker.mark(x))")
+
+      [direct_if_line, piped_if_line] = lines_of(source, "if(x, do: :yes, else: :no)")
+
+      piped_pipe_line =
+        line_of(source, "|> HeringWP29Fixtures.ScopeInjectionMacro.inject_scope()")
+
+      Process.delete(:hering_wp37_arg_evals)
+
+      baseline_run = fn mod ->
+        {
+          mod.direct(true),
+          mod.piped(true),
+          mod.direct(false),
+          mod.piped(false)
+        }
+      end
+
+      expected = baseline(source, HeringWP29.PipeScopeInjection, baseline_run)
+
+      assert expected ==
+               {:ok,
+                {
+                  {:custom_if, true, [do: :yes, else: :no]},
+                  {:custom_if, true, [do: :yes, else: :no]},
+                  {:custom_if, false, [do: :yes, else: :no]},
+                  {:custom_if, false, [do: :yes, else: :no]}
+                }}
+
+      assert Process.get(:hering_wp37_arg_evals, 0) == 0
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_pipe_scope_injection.ex",
+          HeringWP29.PipeScopeInjection,
+          baseline_run
+        )
+
+      assert Process.get(:hering_wp37_arg_evals, 0) == 0
+
+      assert unsupported_lines(report, "branch", "macro expansion") ==
+               [direct_macro_call_line, piped_pipe_line]
+
+      assert unsupported_lines(report, "branch", "opaque") == [direct_if_line, piped_if_line]
+
+      for line <- [
+            direct_macro_line,
+            direct_macro_call_line,
+            direct_if_line,
+            piped_pipe_line,
+            piped_if_line
+          ] do
+        assert sites_on_line(report, "branch", line) == []
+        assert sites_on_line(report, "condition", line) == []
+      end
+
+      assert completeness(report)["branch"] == "unknown"
+      assert completeness(report)["condition"] == "unknown"
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/wp29_pipe_scope_injection.ex",
+                 strict: true
+               )
+
+      refute entries == []
+    end
+
+    test "known macro pipe preserves raw AST while ordinary function pipe stays supported" do
+      macro_source = """
+      defmodule HeringWP29.PipeMacroControl do
+        require HeringWP27Fixtures.ScopeMacro
+
+        def inspected, do: ((true && :rhs) |> HeringWP27Fixtures.ScopeMacro.pick())
+      end
+      """
+
+      ordinary_source = """
+      defmodule HeringWP29.PipeFunctionControl do
+        def ordinary(x) do
+          value = (x && :rhs) |> HeringWP27Fixtures.ScopeFunction.pick()
+          {:result, value}
+        end
+      end
+      """
+
+      macro_line = line_of(macro_source, "def inspected")
+      function_line = line_of(ordinary_source, "value = (x && :rhs)")
+
+      expected_inspected =
+        baseline(macro_source, HeringWP29.PipeMacroControl, fn mod -> mod.inspected() end)
+
+      assert expected_inspected == {:ok, :raw_andand}
+
+      report_inspected =
+        assert_same(
+          macro_source,
+          "test/fixtures/wp29_pipe_macro_control.ex",
+          HeringWP29.PipeMacroControl,
+          fn mod -> mod.inspected() end
+        )
+
+      assert sites_on_line(report_inspected, "branch", macro_line) == []
+      assert sites_on_line(report_inspected, "condition", macro_line) == []
+      assert unsupported_lines(report_inspected, "branch", "macro expansion") == [macro_line]
+      assert completeness(report_inspected)["condition"] == "unknown"
+
+      expected_ordinary =
+        baseline(ordinary_source, HeringWP29.PipeFunctionControl, fn mod -> mod.ordinary(true) end)
+
+      assert expected_ordinary == {:ok, {:result, {:function_pick, :rhs}}}
+
+      report_ordinary =
+        assert_same(
+          ordinary_source,
+          "test/fixtures/wp29_pipe_function_control.ex",
+          HeringWP29.PipeFunctionControl,
+          fn mod -> mod.ordinary(true) end
+        )
+
+      assert report_ordinary["unsupported"] == []
+
+      assert completeness(report_ordinary) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+
+      assert line_hits(report_ordinary, "branch", function_line, "evaluated") == 1
+      assert line_hits(report_ordinary, "branch", function_line, "skipped") == 0
+      assert line_hits(report_ordinary, "condition", function_line, "true") == 2
+      assert line_hits(report_ordinary, "condition", function_line, "false") == 0
     end
 
     test "opaque macro expansion injecting imports is not speculatively rewritten" do
