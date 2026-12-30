@@ -1,0 +1,164 @@
+# ADR 0006: Native line coverage parity feasibility (WP40.2)
+
+- Status: **proposed — NO-GO for the native line-only backend; owner decision
+  required before any contract, schema, dependency or production change.**
+- Date: 2026-12-30
+- Scope: WP40.2 bounded research spike in `experiments/line_coverage_parity/`;
+  no production API, schema, SPEC, dependency or report-semantics change.
+- Tested runtime pairs: Elixir 1.18.4 / Erlang OTP 27.3.4 (erts 15.2.7) and
+  Elixir 1.20.5 / Erlang OTP 28.5 (erts 16.4), Linux x86_64.
+- Reproducible spike: `experiments/line_coverage_parity/run.sh` and its
+  `README.md`.
+- Raw evidence (gitignored):
+  `.hering/evidence/wp40/line-parity/elixir-1.18.4-otp-27.3.4/` and
+  `.hering/evidence/wp40/line-parity/elixir-1.20.5-otp-28.5/`
+  (`summary.json`, `capability_probe.json`, per-mode command logs and native
+  dumps, oracle exports, fixture/Jason reports and compile-effect logs).
+
+## Question
+
+Can OTP's public native line-coverage facilities (`line_coverage` compilation,
+`:code.set_coverage_mode/1`, `:code.reset_coverage/1`,
+`:code.get_coverage/2`) provide a standalone, :cover-equivalent line backend
+for the Hering standalone worker on both tested runtime pairs, including
+executable zero-hit inventory, normal test execution, compile-time calls and
+the known Jason compile-time disagreement, without changing the other four
+metrics?
+
+## Measured capabilities (both runtime pairs)
+
+`capability_probe.exs` and the fixture/Jason runs produced the same structural
+result on both pairs; OTP 27 was measured separately, not inferred from OTP 28.
+
+### Native API works for Erlang-compiled code
+
+- `:code.coverage_support() == true`; `set_coverage_mode/1`,
+  `get_coverage_mode/0,1`, `reset_coverage/1`, `get_coverage/2` are exported
+  and `set_coverage_mode(:line_counters)` succeeds (`global mode
+  line_counters`).
+- Erlang positive control compiled with `:line_coverage`: beam contains **4**
+  `executable_line` instructions; module coverage mode is `line_counters`;
+  after one call `get_coverage(:line, ...)` returns exact counts
+  `[{4,1},{5,1},{6,0},{9,0}]` including zero-hit executable lines; reset zeros
+  them all `[{4,0},{5,0},{6,0},{9,0}]`, and function coverage reports
+  `f/1 -> true`, `unused/1 -> false`.
+- Never-called Erlang module still yields its executable zero-hit line
+  inventory (`[{4,0},{5,0}]`).
+- Boundary: loading with global mode `none` and enabling `line_counters`
+  afterwards leaves module mode `none` and `get_coverage(:line, ...)` raises
+  `ArgumentError` (`not loaded with coverage enabled`). Native line coverage
+  must be enabled **before** the module is loaded.
+
+### Elixir compilation never emits native line-coverage instructions
+
+Tested ordinary Elixir compilation variants on both pairs:
+
+| Variant | Beam `compile_info` options | `executable_line` instructions | module mode after `:line_counters` load | `get_coverage(:line, Mod)` |
+|---|---|---:|---|---|
+| plain module | `:from_core`, `:no_core_prepare`, ... | 0 | `none` | `ArgumentError` not loaded with coverage enabled |
+| `@compile :line_coverage` | same + `:line_coverage` | 0 | `none` | `ArgumentError` |
+| `@compile {:line_coverage, true}` | same + `{:line_coverage, true}` | 0 | `none` | `ArgumentError` |
+
+The public `line_coverage` compiler option is present in the beam
+`compile_info`, but Elixir compiles Erlang via Core Erlang (`:from_core`,
+`:no_core_prepare`); OTP's `sys_coverage` pass is only in the abstract-code
+pipeline. Therefore no `executable_line` opcodes exist for the runtime to
+instrument at load time, and no native line denominator, covered/uncovered
+status or counts exist to compare. This is an observed compiler-pipeline
+limitation on both pairs, not a speculative design conclusion.
+
+### Fixture suite and production-like modes (all commands exit 0)
+
+Fixture categories exercised: unused module/functions and zero-hit lines;
+multiple expressions/clauses on one line; multiline `cond` and unselected
+arms; `case` with guards; short-circuit and rescued exceptions; macro and
+generated-function/tail-recursive code; nested module plus protocol/`defimpl`
+implementations; multiple modules in one file; compile-time side effects
+(`compile_effect.log`, `hook_effect.log`) and a compile-time call into
+measured code (`compile_time_call.log`); selected-test invocation
+(`test/line_fixture_test.exs:<selected line>`); and a concurrent joined-writer
+test (4 tasks x 25 iterations, 100 results).
+
+- Plain baseline, plain Mix `:cover` oracle, native counters on ordinary code
+  (`mix compile` then `mix test --no-compile` with `ERL_FLAGS="+JPcover
+  line_counters"`) and the actual Hering worker (`mix hering` with the same
+  VM-start flag, production worker scheduling) all passed tests and exited 0
+  on both pairs.
+- Compile-time effects were recorded as exactly one compile, hook and
+  compile-time-call entry on fresh builds; selected test runs reused the build
+  (delta 0) for plain/oracle/ordinary modes; Hering worker selected run
+  recompiled once in its isolated worker build (deltas 1/1/1).
+- Plain Mix `:cover` oracle exports validated with the WP40.1 independent
+  oracle on both pairs: fixture full inventories 44 executable lines / 7
+  zero-hit / 37 covered (1.20.5) and 36 / 4 / 32 (1.18.4); selected-run
+  inventories 44 / 42 / 2 and 36 / 34 / 2. The oracle export path was proven
+  functional (not a limitation).
+- Native ordinary and Hering-instrumented paths: global mode was
+  `line_counters` in both `mix test --no-compile` and the Hering worker
+  (`ERL_FLAGS` inherited into the worker), yet every loaded fixture module
+  reported module coverage mode `none`, `ArgumentError` for
+  `get_coverage(:line, Mod)`, and **0** `executable_line` instructions (15
+  loaded modules full in native Hering; 12 loaded modules in native ordinary;
+  2 in selected tests; 11 of the 12 loaded native-ordinary modules carried
+  `line_coverage` in their compile options yet still had 0 markers).
+- Inserted Hering calls/generated AST effect: because the ordinary and
+  Hering-instrumented compiled beams both contain zero `executable_line`
+  instructions and no native denominator/counters materialize, the question
+  whether Hering AST changes native denominator/status/counts cannot be
+  answered by native counters; the backend is unavailable before any Hering
+  effect. No native parity claim is possible.
+
+### Bounded Jason smoke
+
+Pinned sources: Jason `4ede42858eb19f80ec9e863aab52df466eab8608`, Decimal
+`86e05e26827e3c7b6f5d4a1c795df08c7f527cbd` (copied into a bounded smoke
+project; upstream source untouched; no dev-only Hex dependencies fetched).
+The test compiles `@derive Jason.Encoder` and `@compile_time_value
+Jason.encode!(...)` during test compilation and passes in all modes.
+
+- Plain Mix `:cover` oracle exported and independently validated: 30 Jason
+  modules, 650/552/98 executable/zero-hit/covered lines on 1.18.4 and
+  671/572/99 on 1.20.5.
+- Native ordinary and Hering-instrumented modes: all commands exited 0 (Hering
+  report emitted), global mode `line_counters` in test/worker VMs, but 0
+  `executable_line` instructions and `ArgumentError` for all 30 modules (30
+  errors in Hering mode; 6 loaded modules in ordinary test run).
+- The bounded smoke confirms the same compiler-pipeline limitation on a real
+  macro/compile-time code path; it cannot close the historical Jason
+  compile-time disagreement because native line counters are unavailable.
+
+## Decision
+
+**NO-GO for the native line-only backend on both tested pairs.**
+
+The limitation is not missing OTP API support and not a Hering AST mapping
+bug: OTP 27/28 native line counters work for Erlang-compiled modules, but
+Elixir 1.18.4 and 1.20.5 compile through Core Erlang (`from_core`) and do not
+emit the `executable_line` instructions required for native line coverage.
+Consequently neither ordinary Elixir code nor the actual Hering worker path can
+produce native line inventory, zero-hit lines, covered/uncovered status or
+counts on these pairs. This does not claim other Hering metrics are defective
+and does not establish line parity.
+
+## Bounded next decision for the owner (not implemented)
+
+Per the WP40 plan, no alternative backend or contract change is implemented
+here. The owner must choose one of the following bounded next steps:
+
+1. **Authorize a bounded `:cover`-backed line-only feasibility spike** in the
+   production-like worker. This requires an explicit production-dependency
+   exception to the current SPEC `:cover` exclusion and verification of
+   lifecycle, side effects, performance and single-run semantics; it is not
+   approved or implemented by this ADR.
+2. **Authorize an explicitly separate reference run**: run unmodified baseline
+   code with default Mix `:cover` in addition to Hering and report parity as
+   separate evidence. This preserves no production `:cover` dependency in the
+   default Hering path but rejects the single-command premise unless the owner
+   accepts the separate-execution scope and release documentation.
+3. **Retain the existing statement-derived line metric without a parity
+   claim**; this does not satisfy the current Hex release parity condition and
+   would require the owner to defer or revise that requirement.
+
+Stop at this decision gate until the owner approves a bounded next step.
+Independent review/acceptance is required; no Hex publication or protected
+branch merge is authorized by this ADR.
