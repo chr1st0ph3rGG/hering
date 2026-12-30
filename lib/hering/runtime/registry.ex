@@ -5,9 +5,14 @@ defmodule Hering.Runtime.Registry do
   A single unnamed-by-caller GenServer is registered under this module name.
   It owns the named registry ETS table and every active run's counter table,
   so counter tables do not vanish when the process that called
-  `Hering.Runtime.start/2` exits. Reservations, releases and finalization are
-  serialized inside this process; a token can only be reserved once and a
-  release only deletes the exact counter table generation it was given.
+  `Hering.Runtime.start/2` exits. Reservations, releases and finalization
+  claim/finish transitions are serialized inside this process; a token can
+  only be reserved once and a release only deletes the exact counter table
+  generation it was given. Waiting for in-flight writers and collecting
+  counts happen in the claiming caller process after the closing marker is
+  set, so an unrelated start/release is not blocked by a slow or stuck
+  finalization; the GenServer monitors the claimant and cleans up if it dies
+  before finishing.
 
   The registry is started on demand and is intentionally not linked to its
   first caller. If it terminates, its owned ETS tables disappear with it:
@@ -89,10 +94,17 @@ defmodule Hering.Runtime.Registry do
     if Process.whereis(__MODULE__) == nil do
       {:error, :registry_unavailable}
     else
-      try do
-        GenServer.call(__MODULE__, {:finalize, token, table}, 5_000)
-      catch
-        :exit, _reason -> {:error, :registry_unavailable}
+      case call_registry({:claim_finalize, token, table}) do
+        {:ok, :claimed} ->
+          result = finalize_claimed_table(table, self())
+
+          case call_registry({:finish_finalize, token, table}) do
+            :ok -> result
+            {:error, reason} -> {:error, reason}
+          end
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -118,7 +130,7 @@ defmodule Hering.Runtime.Registry do
         read_concurrency: true
       ])
 
-    {:ok, %{registry: table}}
+    {:ok, %{registry: table, pending: %{}}}
   end
 
   @impl true
@@ -143,8 +155,9 @@ defmodule Hering.Runtime.Registry do
   def handle_call({:release, token, table}, _from, state) do
     case :ets.lookup(@registry_table, token) do
       [{^token, ^table}] ->
-        :ets.delete(@registry_table, token)
-        safe_delete_table(table)
+        unless table_closing?(table) do
+          delete_registered_table(token, table)
+        end
 
       _other_generation_or_missing ->
         :ok
@@ -153,39 +166,84 @@ defmodule Hering.Runtime.Registry do
     {:reply, :ok, state}
   end
 
-  def handle_call({:close, token, table}, {caller, _tag}, state) do
-    {reply, state} = consume_for_close(token, table, caller, state)
-    {:reply, reply, state}
+  def handle_call({:claim_finalize, token, table}, {caller, _tag}, state) do
+    case :ets.lookup(@registry_table, token) do
+      [{^token, ^table}] ->
+        if table_closing?(table) do
+          {:reply, {:error, :closed}, state}
+        else
+          true = :ets.insert(table, {@closing_key, true})
+          ref = Process.monitor(caller)
+
+          pending =
+            Map.put(state.pending, {token, table}, %{ref: ref, caller: caller})
+
+          {:reply, {:ok, :claimed}, %{state | pending: pending}}
+        end
+
+      _other_generation_or_missing ->
+        {:reply, {:error, :closed}, state}
+    end
   end
 
-  def handle_call({:finalize, token, table}, {caller, _tag}, state) do
-    {reply, state} = consume_for_close(token, table, caller, state)
-    {:reply, reply, state}
+  def handle_call({:finish_finalize, token, table}, _from, state) do
+    case Map.pop(state.pending, {token, table}) do
+      {nil, _pending} ->
+        {:reply, {:error, :closed}, state}
+
+      {%{ref: ref}, pending} ->
+        Process.demonitor(ref, [:flush])
+        delete_registered_table(token, table)
+        {:reply, :ok, %{state | pending: pending}}
+    end
   end
 
   def handle_call(message, _from, state) do
     {:reply, {:error, {:unknown_registry_call, message}}, state}
   end
 
-  defp consume_for_close(token, table, caller, state) do
-    reply =
-      case :ets.lookup(@registry_table, token) do
-        [{^token, ^table}] ->
-          result = finalize_table(table, caller)
-          :ets.delete(@registry_table, token)
-          safe_delete_table(table)
-          result
+  @impl true
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    pending_entry =
+      Enum.find(state.pending, fn {_key, info} ->
+        info.ref == ref
+      end)
 
-        _other_generation_or_missing ->
-          {:error, :closed}
-      end
+    case pending_entry do
+      nil ->
+        {:noreply, state}
 
-    {reply, state}
+      {{token, table}, _info} ->
+        delete_registered_table(token, table)
+        {:noreply, %{state | pending: Map.delete(state.pending, {token, table})}}
+    end
   end
 
-  defp finalize_table(table, caller) do
-    :ets.insert(table, {@closing_key, true})
+  def handle_info(_message, state), do: {:noreply, state}
 
+  defp table_closing?(table) do
+    case :ets.lookup(table, @closing_key) do
+      [{@closing_key, true}] -> true
+      _other -> false
+    end
+  rescue
+    ArgumentError -> true
+  end
+
+  defp delete_registered_table(token, table) do
+    case :ets.lookup(@registry_table, token) do
+      [{^token, ^table}] ->
+        :ets.delete(@registry_table, token)
+        safe_delete_table(table)
+
+      _other_generation_or_missing ->
+        :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp finalize_claimed_table(table, caller) do
     with :ok <- wait_for_inflight_writers(table),
          :ok <- ensure_not_invalidated(table) do
       counts =
@@ -227,7 +285,7 @@ defmodule Hering.Runtime.Registry do
   end
 
   defp active_writer_pids(table, caller) do
-    registry_pid = self()
+    registry_pid = Process.whereis(__MODULE__)
 
     table
     |> :ets.match({{@writer_key, :"$1"}, :_})

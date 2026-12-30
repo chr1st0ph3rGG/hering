@@ -35,6 +35,7 @@ defmodule Hering.Runtime do
   @writer_count_key :"$hering_writers_active"
   @closing_key :"$hering_closing"
   @writer_key :"$hering_writer"
+  @tracked_writer_key {__MODULE__, :tracked_writer}
 
   @enforce_keys [:token, :table]
   defstruct [:token, :table]
@@ -243,12 +244,12 @@ defmodule Hering.Runtime do
   end
 
   defp track_writer(table) do
-    pd_key = {__MODULE__, :tracked_writer, table}
-
-    unless Process.get(pd_key) do
+    # Bounded per-process cache: one entry holding the most recent run table,
+    # not one entry per unique run (long-lived writers across many runs).
+    if Process.get(@tracked_writer_key) != table do
       try do
         :ets.insert_new(table, {{@writer_key, self()}, true})
-        Process.put(pd_key, true)
+        Process.put(@tracked_writer_key, table)
       rescue
         ArgumentError -> :ok
       end

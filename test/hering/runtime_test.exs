@@ -3,6 +3,122 @@ defmodule Hering.RuntimeTest do
 
   alias Hering.{Instrumenter, Runtime}
 
+  test "finalization waiting for a suspended in-flight writer does not block unrelated registry starts" do
+    token = "nonblocking-finalize-#{System.unique_integer([:positive])}"
+    {:ok, run} = Runtime.start(["hot"], token: token)
+    writer = spawn_inflight_writer(run)
+    inflight = suspend_writer_in_flight(writer, run)
+
+    finalizer =
+      Task.async(fn ->
+        t0 = System.monotonic_time(:nanosecond)
+        result = Runtime.finalize(run)
+        {result, System.monotonic_time(:nanosecond) - t0}
+      end)
+
+    wait_for_closing_key!(run.table)
+
+    unrelated_t0 = System.monotonic_time(:nanosecond)
+
+    {:ok, other} =
+      Runtime.start(["other"], token: "unrelated-#{System.unique_integer([:positive])}")
+
+    unrelated_ns = System.monotonic_time(:nanosecond) - unrelated_t0
+    assert Runtime.snapshot(other) == %{"other" => 0}
+    :ok = Runtime.stop(other)
+
+    {finalize_result, finalize_ns} = Task.await(finalizer, 30_000)
+
+    Process.exit(writer, :kill)
+
+    assert inflight > 0
+    assert match?({:error, {:incomplete, {:writers_not_quiesced, _count}}}, finalize_result)
+
+    assert unrelated_ns * 4 < finalize_ns,
+           "unrelated start blocked: #{unrelated_ns}ns vs finalize #{finalize_ns}ns"
+  end
+
+  test "crashed finalization waiter releases its registry claim and table" do
+    token = "crashed-finalizer-#{System.unique_integer([:positive])}"
+    {:ok, run} = Runtime.start(["hot"], token: token)
+    writer = spawn_inflight_writer(run)
+    _inflight = suspend_writer_in_flight(writer, run)
+
+    waiter =
+      spawn(fn ->
+        Runtime.finalize(run)
+      end)
+
+    wait_for_closing_key!(run.table)
+    monitor = Process.monitor(waiter)
+    Process.exit(waiter, :kill)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^waiter, _reason} -> :ok
+    after
+      5_000 -> raise "finalization waiter did not terminate"
+    end
+
+    # GenServer monitor cleanup must remove the token and table even though
+    # the waiting caller died before finish_finalize.
+    assert wait_until(fn ->
+             {:ok, replacement} = Runtime.start(["site"], token: token)
+             :ok = Runtime.stop(replacement)
+             true
+           end)
+
+    Process.exit(writer, :kill)
+  end
+
+  test "long-lived writer across repeated runs keeps process dictionary bounded" do
+    before_keys = Map.new(Process.get()) |> Map.keys() |> MapSet.new()
+
+    Enum.each(1..200, fn iteration ->
+      token = "repeat-pd-#{iteration}-#{System.unique_integer([:positive])}"
+      {:ok, run} = Runtime.start(["site"], token: token)
+      assert :ok = Runtime.record(token, "site")
+      assert {:ok, %{"site" => 1}} = Runtime.close(run)
+    end)
+
+    added_keys =
+      Process.get()
+      |> Map.new()
+      |> Map.keys()
+      |> Enum.reject(&MapSet.member?(before_keys, &1))
+
+    assert length(added_keys) <= 1,
+           "unbounded per-run process dictionary growth: #{length(added_keys)}"
+  end
+
+  test "reused explicit token admits old embedded token into newer run and never-written process is not claimed quiescent" do
+    token = "reused-embedded-#{System.unique_integer([:positive])}"
+    parent = self()
+    {:ok, old_run} = Runtime.start(["site"], token: token)
+
+    idle_process =
+      spawn(fn ->
+        receive do
+          :write_old_token ->
+            Runtime.record(token, "site")
+            send(parent, :idle_written)
+        end
+      end)
+
+    # A live process that never wrote is not registered as a writer; this is
+    # admitted-hit evidence, not proof of no future writes.
+    assert {:ok, %{"site" => 0}, %{active_writers: []}} = Runtime.finalize(old_run)
+    assert Process.alive?(idle_process)
+
+    {:ok, new_run} = Runtime.start(["site"], token: token)
+    send(idle_process, :write_old_token)
+    assert_receive :idle_written, 5_000
+
+    # The old embedded token is only a string; after explicit token reuse it
+    # addresses the newer run even though it never belonged to that writer.
+    assert Runtime.snapshot(new_run) == %{"site" => 1}
+    assert :ok = Runtime.stop(new_run)
+  end
+
   test "inventory includes zero-hit entries" do
     {:ok, run} = Runtime.start(["a", "b", "c"])
 
@@ -419,6 +535,101 @@ defmodule Hering.RuntimeTest do
       assert [{:ok, counts}] = successes
       assert counts == %{"hot" => 50, "cold" => 0}
       assert :ok = Runtime.stop(run)
+    end
+  end
+
+  defp spawn_inflight_writer(run) do
+    writer =
+      spawn(fn ->
+        receive do
+          :go -> :ok
+        end
+
+        loop = fn loop ->
+          try do
+            _ = Runtime.hit(run, "hot")
+          rescue
+            _exception -> :ok
+          catch
+            _kind, _reason -> :ok
+          end
+
+          receive do
+            :stop -> :ok
+          after
+            0 -> loop.(loop)
+          end
+        end
+
+        loop.(loop)
+      end)
+
+    send(writer, :go)
+    writer
+  end
+
+  defp suspend_writer_in_flight(writer, run, attempts \\ 5_000) do
+    cond do
+      attempts <= 0 ->
+        raise "could not suspend writer inside an admitted hit"
+
+      not Process.alive?(writer) ->
+        raise "writer exited before suspension"
+
+      true ->
+        :erlang.suspend_process(writer)
+
+        count =
+          case :ets.lookup(run.table, :"$hering_writers_active") do
+            [{:"$hering_writers_active", value}] when is_integer(value) and value > 0 -> value
+            _other -> 0
+          end
+
+        if count > 0 do
+          count
+        else
+          :erlang.resume_process(writer)
+          :erlang.yield()
+          suspend_writer_in_flight(writer, run, attempts - 1)
+        end
+    end
+  end
+
+  defp wait_for_closing_key!(table, attempts \\ 5_000) do
+    cond do
+      attempts <= 0 ->
+        raise "finalizer did not mark the run closing"
+
+      true ->
+        case :ets.lookup(table, :"$hering_closing") do
+          [{:"$hering_closing", true}] ->
+            :ok
+
+          _other ->
+            :erlang.yield()
+            wait_for_closing_key!(table, attempts - 1)
+        end
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp wait_until(fun, attempts \\ 1_000) do
+    try do
+      if fun.() do
+        true
+      else
+        Process.sleep(5)
+        wait_until(fun, attempts - 1)
+      end
+    rescue
+      exception in ArgumentError ->
+        if attempts > 0 do
+          Process.sleep(5)
+          wait_until(fun, attempts - 1)
+        else
+          reraise exception, __STACKTRACE__
+        end
     end
   end
 end

@@ -297,6 +297,53 @@ compile-time external effects are untracked/excluded. Evidence:
 `.hering/evidence/WP33.md`, `.hering/evidence/wp33/`; design:
 [ADR 0005](adr/0005-build-identity-proposal.md).
 
+## Runtime profiling and bounded repairs (WP34)
+
+A repeatable local benchmark under `benchmarks/runtime/` measures
+`Hering.Runtime`/`Registry` directly (no Mix/worker/ecosystem overhead):
+one writer (100k hits), 20 writers × 1000 hits (exact 20,000), a long-lived
+writer across 1000 unique runs, registry single-lifecycle/contention latency,
+and suspended/killed in-flight writer finalization, recording throughput,
+elapsed time, memory, process-dictionary entry counts, retained ETS tables and
+raw/noise-aware summary measurements (5 trials, both runtime pairs; JSON under
+`.hering/evidence/wp34/`).
+
+Confirmed faults and minimal repairs:
+
+- **Unbounded per-run PD growth:** a long-lived writer accumulated 1000
+  `{Runtime, :tracked_writer, table}` process-dictionary entries across 1000
+  unique runs (median delta 1000; process memory ~436–443 KB after). The cache
+  is now a single bounded per-process entry holding only the latest run table;
+  measured delta 1000 -> 1 on both runtime pairs, process memory ~48 KB, no
+  retained ETS tables, exact counts preserved.
+- **Global finalization blocking:** with a writer suspended/killed inside an
+  admitted hit (in-flight writer count 1), old finalization waited ~24–26 ms
+  inside the shared Registry GenServer; an unrelated `Runtime.start/2` during
+  that wait was blocked for ~24–26 ms. Finalization now atomically claims
+  (sets closing marker, monitors the claimant) in the GenServer, then waits
+  and collects counts in the claiming caller, finishing/cleaning via a short
+  GenServer call or monitor DOWN cleanup. Unrelated start latency during the
+  same stuck wait dropped to ~16–19 µs; finalization still fails closed with
+  `writers_not_quiesced`, preserves one winner/token reservation/invalidation/
+  late-record rejection, and removes its claim/table if the claimant crashes.
+- **Token reuse visibility:** explicit token reuse remains supported; a test
+  demonstrates an old embedded token string can count into a newer run after
+  the same token is reserved again, and a live process that never wrote is not
+  listed as a known writer/quiescent. This is documented as admitted-hit
+  evidence only; no token-generation/API change was made.
+
+Baseline/after medians (5 trials, raw JSON retained; local noise caveat):
+one-writer throughput ~1.49M -> ~1.52M hits/s (1.20.5) and ~1.49M -> ~1.52M
+(1.18.4); 20-writer exact 20,000 counts and closed exact on all trials
+(~2.36M -> ~2.48M hits/s on 1.20.5; ~1.31M -> ~1.54M on 1.18.4); retained ETS
+tables 0 after cleanup; registry contention exact closes 20/20 with noisy
+latencies (1.20.5 wall ~1.75M -> ~1.26M ns; 1.18.4 ~1.88M -> ~2.05M ns; no
+regression claim beyond no failures). No performance threshold is enforced;
+full ecosystem benchmarks remain separate. Focused runtime tests (23 passing)
+include non-blocking finalization, crashed-waiter cleanup, PD bound, token
+reuse and existing concurrency/late-record controls. Runner:
+`benchmarks/runtime/README.md`; evidence: `.hering/evidence/WP34.md`.
+
 ## Independent regression and release evidence (WP22)
 
 Release evidence is independently auditable from the exact commit and runtime:
@@ -331,14 +378,14 @@ required.
 ## Open best-effort hardening work
 
 [WP29-WP35](superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
-register additional regression hypotheses and bounded remedies; WP29–WP33 are
+register additional regression hypotheses and bounded remedies; WP29–WP34 are
 implemented above (lexical scope/imports, quote options, race-safe publication
-ownership, conservative diff mapping, bounded build identity), while runtime
-profiling (WP34) and the later targeted validation items remain open. Build
-freshness remains opt-in and is a bounded fingerprint, not a reproducible-build
-proof. These items do not supersede the compiler NO-GO or weaken existing
-strict gates. New findings require reproduction before being treated as
-confirmed.
+ownership, conservative diff mapping, bounded build identity, runtime profiling
+and bounded PD/finalization repairs), while later targeted validation items
+remain open. Build freshness remains opt-in and is a bounded fingerprint, not a
+reproducible-build proof. These items do not supersede the compiler NO-GO or
+weaken existing strict gates. New findings require reproduction before being
+treated as confirmed.
 
 ## Compilation lifecycle and worker isolation (WP17/WP18)
 
