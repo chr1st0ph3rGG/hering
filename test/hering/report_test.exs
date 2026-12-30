@@ -1,8 +1,7 @@
 defmodule Hering.ReportTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
-  alias Hering.Report
-  alias Hering.Site
+  alias Hering.{MixAdapter, Report, Runtime, Session, Site}
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
 
@@ -639,5 +638,104 @@ defmodule Hering.ReportTest do
       contradicted = Map.put(unsupported_report, "completeness", complete_map())
       assert_invalid_report(contradicted, ~r/contradictory completeness/i)
     end
+  end
+
+  describe "shared finalizer parity" do
+    @parity_file "test/fixtures/finalize_parity.ex"
+
+    @parity_source """
+    defmodule HeringFinalizeParity do
+      def run("hit") do
+        if true do
+          :ok
+        else
+          :miss
+        end
+      end
+    end
+    """
+
+    test "fixture and adapter finalization produce identical canonical sites, line sums and summary" do
+      assert {:ok, session} = Session.start_source(@parity_source, @parity_file)
+
+      fixture_report =
+        try do
+          result = apply(session.module, :run, ["hit"])
+          assert {:ok, report} = Session.finish(session, result)
+          report
+        after
+          Session.stop(session)
+        end
+
+      zeroed_sites = Enum.map(fixture_report["sites"], &Map.put(&1, "hits", 0))
+      runtime_ids = Enum.reject(zeroed_sites, &(&1["kind"] == "line"))
+
+      {:ok, run} = Runtime.start(Enum.map(runtime_ids, & &1["id"]))
+
+      try do
+        Enum.each(runtime_ids, fn site ->
+          hits = site_hits(fixture_report, site["id"])
+          if hits > 0, do: for(_ <- 1..hits, do: Runtime.hit(run, site["id"]))
+        end)
+
+        output =
+          Path.join(
+            System.tmp_dir!(),
+            "hering_finalize_parity_#{System.unique_integer([:positive])}"
+          )
+
+        on_exit(fn -> File.rm_rf!(output) end)
+
+        state = %{
+          run: run,
+          modules: [],
+          files: fixture_report["files"],
+          sites: zeroed_sites,
+          unsupported: fixture_report["unsupported"],
+          excluded: fixture_report["excluded"],
+          completeness: fixture_report["completeness"],
+          scope: fixture_report["provenance"]["scope"]
+        }
+
+        assert {:ok, worker_report, _path} =
+                 MixAdapter.finish_project(state, output: output, announce: false)
+
+        assert worker_report["sites"] == fixture_report["sites"]
+
+        assert Map.new(worker_report["sites"], &{&1["id"], &1["hits"]}) ==
+                 Map.new(fixture_report["sites"], &{&1["id"], &1["hits"]})
+
+        line_sum = fn report ->
+          report["sites"]
+          |> Enum.filter(&(&1["kind"] == "line"))
+          |> Enum.map(& &1["hits"])
+          |> Enum.sum()
+        end
+
+        assert line_sum.(worker_report) == line_sum.(fixture_report)
+        assert worker_report["summary"] == fixture_report["summary"]
+        assert worker_report["files"] == fixture_report["files"]
+        assert worker_report["provenance"] == fixture_report["provenance"]
+        assert Map.delete(fixture_report, "result") == worker_report
+      after
+        Runtime.stop(run)
+      end
+    end
+
+    test "derive_line_hits sums statement hits per file and line" do
+      sites = [
+        %{"id" => "s1", "file" => "lib/demo.ex", "line" => 3, "kind" => "statement"},
+        %{"id" => "s2", "file" => "lib/demo.ex", "line" => 3, "kind" => "statement"},
+        %{"id" => "l3", "file" => "lib/demo.ex", "line" => 3, "kind" => "line"}
+      ]
+
+      assert Report.derive_line_hits(sites, %{"s1" => 2, "s2" => 5}) == %{"l3" => 7}
+    end
+  end
+
+  defp site_hits(report, id) do
+    Enum.find_value(report["sites"], 0, fn site ->
+      if site["id"] == id, do: site["hits"], else: nil
+    end)
   end
 end
