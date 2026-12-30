@@ -1,10 +1,21 @@
 # Agent integration
 
 Hering is designed to be driven by coding agents without guessing. All output is
-canonical JSON (schema version 1), counts are exact non-negative integers and
-percentages are derived for display only. Never treat a percentage as the
+canonical JSON (schema version 1), counts are non-negative integers intended to
+be exact for correctly instrumented sites finalized within the measured run,
+and percentages are derived for display only. Never treat a percentage as the
 source of truth for a decision: gates compare `covered / total` against the
 threshold as exact rationals.
+
+Hering's source instrumentation is **best effort**. A passing gate proves only
+that the supplied report satisfies the selected policy over its inventoried
+sites and detected gaps, not that all executable code was inventoried, all
+macro semantics were preserved, all unexecuted behavior was found or a test
+suite proves correctness. `complete` is an evidence claim within the modeled
+scope, not an assurance that no blind spots exist. Keep strict rejection of
+detected unknown/unsupported evidence and use independent semantic tests.
+See [ADR 0004](adr/0004-compiler-assisted-instrumentation.md) and the
+[hardening backlog](superpowers/plans/2026-12-30-hering-best-effort-hardening.md).
 
 ## Workflow
 
@@ -25,8 +36,13 @@ threshold as exact rationals.
    or an explicit immutable snapshot identity with
    `Report.verify_snapshot(report, identity)`; fresh reports pass, while
    missing provenance, modified/added/removed sources, different target trees,
-   wrong config, symlink sources and invalid roots fail closed.
-   Unsupported or excluded locations are always listed explicitly; unsupported
+   wrong instrumentation identity, symlink sources and invalid roots fail closed.
+   This is source/scope freshness, not full build freshness: actual tool revision,
+   runtime, dependencies and effective compile-time inputs are not all included.
+   A target snapshot identity alone does not authenticate a supplied diff, and
+   changed-line mapping is currently heuristic. Treat ambiguous changes with
+   caution pending WP32/WP33.
+   Detected unsupported or excluded locations are listed explicitly; unsupported
    metrics are never promoted to supported and never get an invented
    denominator. `Report.build/4` uses conservative completeness
    (`incomplete` for a metric with unsupported entries, otherwise `unknown`)

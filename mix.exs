@@ -7,7 +7,7 @@ defmodule Hering.MixProject do
       version: "0.1.0",
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
-      description: "Coverage without red herrings: independent source-level coverage for Elixir",
+      description: "Coverage with less red herrings. Best-effort coverage for Elixir",
       package: package(),
       deps: deps()
     ]

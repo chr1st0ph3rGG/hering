@@ -367,6 +367,96 @@
       "interfaces": "Hering.Export.Html.render(report, source_root) -> binary; mix hering.html [--report FILE --source-root DIR --out FILE.html]",
       "acceptance": "Render validated existing JSON with all five independent metrics, explicit completeness, zero hits, unsupported/excluded reasons and original source text verified against provenance. No additional coverage run, network dependencies or schema changes; source data safely embedded and arbitrary-size integer hits preserved in display. File search, metric/missed/gap filters and per-line outcome evidence; stale or malformed reports fail visibly. Test deterministic rendering, unsafe text escaping, stale/missing provenance, exact hits and CLI. Include HTML in ordinary CI artifact; no full benchmarks.",
       "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP29",
+      "priority": "P0",
+      "title": "Bound lexical resolution and generated AST hygiene",
+      "depends": [
+        "WP27"
+      ],
+      "paths": "lib/hering/instrumentation/context.ex; lib/hering/instrumenter.ex; test/hering/scope_operator_regression_test.exs; test/hering/protocol_nested_module_test.exs; docs/SUPPORT.md",
+      "interfaces": "Existing Instrumenter APIs and schema; conservative source-AST resolution, ADR 0004 NO-GO preserved",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP29. Reproduce nested lexical scope, atom import filters, generated helper shadowing and opaque expansion cases in real differential tests on both runtime pairs; preserve raw macro arguments and supported inventories, mark detected unknowns without speculative rewrites; no second macro evaluation, private compiler mutation or generic resolver rewrite.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP30",
+      "priority": "P0",
+      "title": "Preserve quote options and executable unquote semantics",
+      "depends": [
+        "WP27"
+      ],
+      "paths": "lib/hering/instrumenter.ex; test/hering/scope_operator_regression_test.exs; test/hering/fidelity_test.exs; docs/SUPPORT.md",
+      "interfaces": "Existing Instrumenter APIs and report schema; no mutation of quoted AST data",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP30. Differential regressions for disabled unquote, bind_quoted, active unquote/splicing, nested quotes, option evaluation order and compile-time data; identical AST/values and exactly-once side effects; no invented runtime sites; strict rejects detected unknowns; existing positive quote fixtures stay supported.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP31",
+      "priority": "P0",
+      "title": "Race-safe publication ownership and stale-lock recovery",
+      "depends": [
+        "WP25"
+      ],
+      "paths": "lib/hering/execution/publication_lock.ex; lib/hering/execution/worker.ex; lib/mix/tasks/hering.ex if needed; test/integration/isolation_test.exs; docs/SUPPORT.md; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Preserve mix hering, default report path, conflict 75 and timeout 124; proven exclusive ownership",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP31. Independent OS-process stale-reclaimer interleaving and crash/timeout controls; neither contender may remove a new live owner, stage or report; one publisher, recovery and separate-project parallelism; evaluate kernel-managed flock or proven serialized reclaim; owner approval for new system dependency/compatibility tradeoff.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP32",
+      "priority": "P0",
+      "title": "Context-independent conservative changed-line coverage",
+      "depends": [
+        "WP21"
+      ],
+      "paths": "lib/hering/diff.ex; test/hering/diff_test.exs; test/integration/diff_integrity_test.exs; docs/AGENT_INTEGRATION.md; docs/SUPPORT.md",
+      "interfaces": "Preserve Diff.evaluate/3, mandatory target identity and report schema; no unreviewed API/policy changes",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP32. Independent real-source multiline regressions at diff contexts 0, 3 and 20; ambiguous executable changes cannot pass or become not_applicable; verify new-side contents against target bytes when available; distinguish diff authenticity from source identity; preserve known valid mappings, explicit out-of-scope and removal semantics; exact spans only where proven.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP33",
+      "priority": "P1",
+      "title": "Distinguish source identity from build identity",
+      "depends": [
+        "WP21"
+      ],
+      "paths": "lib/hering/report.ex; lib/hering/mix_adapter.ex; lib/hering/merge.ex; lib/hering/gate.ex; lib/mix/tasks/hering.gate.ex; test/hering/report_test.exs; test/hering/merge_test.exs; test/hering/gate_test.exs; docs/AGENT_INTEGRATION.md",
+      "interfaces": "Source verification remains explicit; proposed opt-in build fingerprint and versioned provenance subject to owner approval",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP33. Reproduce unchanged source identity with changed runtime/tool/dependency/compile inputs; design bounded canonical fingerprint with unknown fields, no raw secrets or absolute paths; stop before schema, merge or gate changes until owner approves; after approval test stable identity, mismatch, legacy compatibility and independent shards; do not claim reproducible-build proof.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP34",
+      "priority": "P2",
+      "title": "Profile runtime before counter redesign",
+      "depends": [
+        "WP24"
+      ],
+      "paths": "test/hering/runtime_test.exs; test/integration/; benchmarks/runtime/; lib/hering/runtime.ex and lib/hering/runtime/registry.ex only if evidence justifies changes; docs/SUPPORT.md",
+      "interfaces": "Preserve Runtime public APIs, exact counter semantics and authoritative finalization",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP34. Repeatable local evidence for 1/20 writers, 20000 exact joined hits, 1000 runs with persistent writer, memory/process dictionary, finalization latency and killed/suspended writer; check reused tokens and unknown future writes. Fix confirmed issue only; no speculative atomics rewrite, no external ecosystem benchmark; before/after evidence and independent runtime gates.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP35",
+      "priority": "P2",
+      "title": "Bounded maintainability follow-up",
+      "depends": [
+        "WP23",
+        "WP29",
+        "WP30",
+        "WP31",
+        "WP32",
+        "WP33",
+        "WP34"
+      ],
+      "paths": "lib/hering/instrumenter.ex; lib/hering/instrumentation/; only owner-approved extraction and existing focused tests",
+      "interfaces": "Preserve public APIs, schema and deterministic IDs; no generic cleanup mandate",
+      "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md WP35. Review new regression evidence and WP23; propose a single concrete extraction only if demonstrably reduces coupling or duplication behind confirmed bugs; owner approval before edits. Exact inventory, hits and semantic parity remain unchanged; ordinary gates; record a no-change decision if no useful extraction exists.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
 }
