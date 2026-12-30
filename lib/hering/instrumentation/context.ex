@@ -23,7 +23,8 @@ defmodule Hering.Instrumentation.Context do
           current_module: module() | nil,
           aliases: %{optional(atom()) => module()},
           requires: MapSet.t(module()),
-          imports: [map()]
+          imports: [map()],
+          opaque: boolean()
         }
 
   @spec initial(Macro.t(), map()) :: map()
@@ -34,6 +35,7 @@ defmodule Hering.Instrumentation.Context do
       aliases: %{},
       requires: MapSet.new(),
       imports: [],
+      opaque: false,
       mode: :module,
       previous: nil
     }
@@ -44,9 +46,6 @@ defmodule Hering.Instrumentation.Context do
     %{
       ctx
       | current_module: module,
-        aliases: %{},
-        requires: MapSet.new(),
-        imports: [],
         mode: :module,
         previous: ctx
     }
@@ -67,11 +66,17 @@ defmodule Hering.Instrumentation.Context do
 
   @spec scope_snapshot(map()) :: map()
   def scope_snapshot(ctx) do
-    Map.take(ctx, [:current_module, :aliases, :requires, :imports, :mode, :previous])
+    Map.take(ctx, [:current_module, :aliases, :requires, :imports, :mode, :opaque, :previous])
   end
 
   @spec restore_scope(map(), map()) :: map()
   def restore_scope(ctx, snapshot), do: Map.merge(ctx, snapshot)
+
+  @spec mark_opaque(map()) :: map()
+  def mark_opaque(ctx), do: %{ctx | opaque: true}
+
+  @spec opaque?(map()) :: boolean()
+  def opaque?(ctx), do: Map.get(ctx, :opaque, false)
 
   @spec resolve_module(map(), Macro.t()) :: module() | :unknown
   def resolve_module(ctx, ast) do
@@ -120,19 +125,15 @@ defmodule Hering.Instrumentation.Context do
     case args do
       [target | rest] ->
         opts = keyword_opts(rest)
-        resolved = resolve_module(ctx, target)
 
-        alias_name =
-          case Keyword.get(opts, :as) do
-            nil -> target |> alias_parts() |> List.last()
-            as_ast -> as_ast |> alias_parts() |> List.last()
-          end
+        case grouped_modules(ctx, target) do
+          {:ok, modules} ->
+            Enum.reduce(modules, ctx, fn module, ctx ->
+              put_alias(ctx, module, module_last_name(module))
+            end)
 
-        if is_atom(resolved) and resolved != :unknown and is_atom(alias_name) and
-             alias_name not in [nil, true, false] do
-          put_in(ctx.aliases[alias_name], resolved)
-        else
-          ctx
+          :error ->
+            apply_alias(ctx, target, opts)
         end
 
       _ ->
@@ -144,21 +145,15 @@ defmodule Hering.Instrumentation.Context do
     case args do
       [target | rest] ->
         opts = keyword_opts(rest)
-        resolved = resolve_module(ctx, target)
 
-        if is_atom(resolved) and resolved != :unknown do
-          ctx = %{ctx | requires: MapSet.put(ctx.requires, resolved)}
+        case grouped_modules(ctx, target) do
+          {:ok, modules} ->
+            Enum.reduce(modules, ctx, fn module, ctx ->
+              %{ctx | requires: MapSet.put(ctx.requires, module)}
+            end)
 
-          case Keyword.get(opts, :as) do
-            nil ->
-              ctx
-
-            as_ast ->
-              alias_name = as_ast |> alias_parts() |> List.last()
-              if is_atom(alias_name), do: put_in(ctx.aliases[alias_name], resolved), else: ctx
-          end
-        else
-          ctx
+          :error ->
+            apply_require(ctx, target, opts)
         end
 
       _ ->
@@ -170,18 +165,22 @@ defmodule Hering.Instrumentation.Context do
     case args do
       [target | rest] ->
         opts = keyword_opts(rest)
-        resolved = resolve_module(ctx, target)
+        only = parse_filter(Keyword.get(opts, :only))
+        except = parse_filter(Keyword.get(opts, :except))
 
-        if is_atom(resolved) and resolved != :unknown do
-          import = %{
-            module: resolved,
-            only: parse_filter(Keyword.get(opts, :only)),
-            except: parse_filter(Keyword.get(opts, :except))
-          }
+        case grouped_modules(ctx, target) do
+          {:ok, modules} ->
+            Enum.reduce(modules, ctx, fn module, ctx ->
+              add_import(ctx, module, only, except)
+            end)
 
-          %{ctx | imports: [import | ctx.imports]}
-        else
-          %{ctx | imports: [%{module: :unknown, only: nil, except: nil} | ctx.imports]}
+          :error ->
+            resolved = resolve_module(ctx, target)
+
+            module =
+              if is_atom(resolved) and resolved != :unknown, do: resolved, else: :unknown
+
+            add_import(ctx, module, only, except)
         end
 
       _ ->
@@ -191,8 +190,106 @@ defmodule Hering.Instrumentation.Context do
 
   def apply_directive(ctx, _other), do: ctx
 
+  defp apply_alias(ctx, target, opts) do
+    resolved = resolve_module(ctx, target)
+
+    alias_name =
+      case Keyword.get(opts, :as) do
+        nil -> target |> alias_parts() |> List.last()
+        as_ast -> as_ast |> alias_parts() |> List.last()
+      end
+
+    put_alias(ctx, resolved, alias_name)
+  end
+
+  defp put_alias(ctx, resolved, alias_name)
+       when is_atom(resolved) and resolved != :unknown and is_atom(alias_name) and
+              alias_name not in [nil, true, false] do
+    put_in(ctx.aliases[alias_name], resolved)
+  end
+
+  defp put_alias(ctx, _resolved, _alias_name), do: ctx
+
+  defp apply_require(ctx, target, opts) do
+    resolved = resolve_module(ctx, target)
+
+    if is_atom(resolved) and resolved != :unknown do
+      ctx = %{ctx | requires: MapSet.put(ctx.requires, resolved)}
+
+      case Keyword.get(opts, :as) do
+        nil ->
+          ctx
+
+        as_ast ->
+          alias_name = as_ast |> alias_parts() |> List.last()
+          if is_atom(alias_name), do: put_in(ctx.aliases[alias_name], resolved), else: ctx
+      end
+    else
+      ctx
+    end
+  end
+
+  defp add_import(ctx, module, only, except) do
+    import = %{module: module, only: only, except: except}
+
+    imports =
+      if module == :unknown do
+        ctx.imports
+      else
+        Enum.reject(ctx.imports, &(&1.module == module))
+      end
+
+    %{ctx | imports: [import | imports]}
+  end
+
+  defp grouped_modules(ctx, ast) do
+    case unwrap_block(ast) do
+      {{:., _dot_meta, [base, :{}]}, _meta, entries} when is_list(entries) ->
+        case resolve_module(ctx, base) do
+          base_module when is_atom(base_module) and base_module != :unknown ->
+            modules = Enum.map(entries, &grouped_child_module(base_module, &1))
+
+            if Enum.all?(modules, &(is_atom(&1) and &1 != :unknown)) do
+              {:ok, modules}
+            else
+              :error
+            end
+
+          _ ->
+            :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  defp grouped_child_module(base_module, {:__aliases__, _meta, parts}) do
+    atoms = Enum.map(parts, &unwrap_literal/1)
+
+    if atoms != [] and Enum.all?(atoms, &is_atom/1) do
+      Module.concat([base_module | atoms])
+    else
+      :unknown
+    end
+  end
+
+  defp grouped_child_module(_base_module, _entry), do: :unknown
+
+  defp module_last_name(module) do
+    module |> Module.split() |> List.last() |> String.to_atom()
+  end
+
   @spec classify_unqualified(map(), atom(), non_neg_integer()) :: atom()
   def classify_unqualified(ctx, name, arity) do
+    if opaque?(ctx) do
+      :opaque_scope
+    else
+      classify_resolved_unqualified(ctx, name, arity)
+    end
+  end
+
+  defp classify_resolved_unqualified(ctx, name, arity) do
     info = Map.get(ctx.modules, ctx.current_module, empty_info())
 
     cond do
@@ -224,6 +321,14 @@ defmodule Hering.Instrumentation.Context do
 
   @spec classify_remote(map(), Macro.t(), atom(), non_neg_integer()) :: atom()
   def classify_remote(ctx, target_ast, name, arity) do
+    if opaque?(ctx) do
+      :opaque_scope
+    else
+      classify_resolved_remote(ctx, target_ast, name, arity)
+    end
+  end
+
+  defp classify_resolved_remote(ctx, target_ast, name, arity) do
     target = resolve_module(ctx, target_ast)
 
     cond do
@@ -260,11 +365,8 @@ defmodule Hering.Instrumentation.Context do
     specs = Enum.filter(ctx.imports, &(&1.module == Kernel))
 
     case specs do
-      [] ->
-        true
-
-      _ ->
-        Enum.any?(specs, &allowed?(&1, name, arity))
+      [] -> true
+      [import | _] -> allowed?(import, name, arity, :macro)
     end
   end
 
@@ -494,47 +596,70 @@ defmodule Hering.Instrumentation.Context do
           nil
 
         import.module == :unknown ->
-          if allowed?(import, name, arity), do: :unknown_macro, else: nil
+          if allowed?(import, name, arity, :macro), do: :unknown_macro, else: nil
 
-        not allowed?(import, name, arity) ->
+        not allowed?(import, name, arity, :macro) and not allowed?(import, name, arity, :function) ->
           nil
 
         Map.has_key?(ctx.modules, import.module) ->
           info = Map.fetch!(ctx.modules, import.module)
 
           cond do
-            member?(info.public_macros, name, arity) -> :imported_macro
-            member?(info.public_functions, name, arity) -> :imported_function
-            true -> nil
+            member?(info.public_macros, name, arity) and allowed?(import, name, arity, :macro) ->
+              :imported_macro
+
+            member?(info.public_functions, name, arity) and
+                allowed?(import, name, arity, :function) ->
+              :imported_function
+
+            true ->
+              nil
           end
 
         loaded?(import.module) ->
           cond do
-            macro_exported?(import.module, name, arity) -> :imported_macro
-            function_exported?(import.module, name, arity) -> :imported_function
-            true -> nil
+            macro_exported?(import.module, name, arity) and
+                allowed?(import, name, arity, :macro) ->
+              :imported_macro
+
+            function_exported?(import.module, name, arity) and
+                allowed?(import, name, arity, :function) ->
+              :imported_function
+
+            true ->
+              nil
           end
 
         true ->
-          :unknown_macro
+          if allowed?(import, name, arity, :macro) or allowed?(import, name, arity, :function) do
+            :unknown_macro
+          else
+            nil
+          end
       end
     end)
   end
 
-  defp allowed?(import, name, arity) do
-    only_ok =
-      case import.only do
-        nil -> true
-        map -> arity in Map.get(map, name, [])
-      end
-
-    except_ok =
-      case import.except do
-        nil -> true
-        map -> arity not in Map.get(map, name, [])
-      end
-
+  defp allowed?(import, name, arity, kind) do
+    only_ok = filter_allows?(import.only, name, arity, kind)
+    except_ok = not filter_excludes?(import.except, name, arity, kind)
     only_ok and except_ok
+  end
+
+  defp filter_allows?(nil, _name, _arity, _kind), do: true
+  defp filter_allows?(:macros, _name, _arity, kind), do: kind == :macro
+  defp filter_allows?(:functions, _name, _arity, kind), do: kind == :function
+
+  defp filter_allows?(map, name, arity, _kind) when is_map(map) do
+    arity in Map.get(map, name, [])
+  end
+
+  defp filter_excludes?(nil, _name, _arity, _kind), do: false
+  defp filter_excludes?(:macros, _name, _arity, kind), do: kind == :macro
+  defp filter_excludes?(:functions, _name, _arity, kind), do: kind == :function
+
+  defp filter_excludes?(map, name, arity, _kind) when is_map(map) do
+    arity in Map.get(map, name, [])
   end
 
   defp imported_module?(ctx, module) do
@@ -542,6 +667,8 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp parse_filter(nil), do: nil
+  defp parse_filter(:macros), do: :macros
+  defp parse_filter(:functions), do: :functions
 
   defp parse_filter(entries) do
     entries

@@ -270,14 +270,16 @@ defmodule Hering.Instrumenter do
 
   defp walk({:use, meta, args} = node, state) when is_list(args) do
     state =
-      add_unsupported_at(
-        state,
+      state
+      |> add_unsupported_at(
         "branch",
         meta,
         "macro expansion is not instrumented; call reported unsupported"
       )
+      |> mark_unknown(["condition"])
+      |> mark_scope_opaque()
 
-    {node, mark_unknown(state, ["condition"])}
+    {node, state}
   end
 
   defp walk({:when, meta, _args} = node, state) do
@@ -755,24 +757,17 @@ defmodule Hering.Instrumenter do
     {then_id, state} = add_site(state, "branch", line, column, "then")
     {else_id, state} = add_site(state, "branch", line, column, "else")
 
-    variable = Macro.unique_var(:hering_cond, __MODULE__)
-
     else_hits = branch_hits(else_id, cond_ids, false, state.token)
     then_hits = branch_hits(then_id, cond_ids, true, state.token)
 
     rewritten =
       {:case, [generated: true, line: line, column: column],
        [
-         condition,
+         truthiness_case(condition),
          [
            do: [
-             {:->, [generated: true],
-              [
-                [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-                with_hits(else_hits, else_ast, state.token)
-              ]},
-             {:->, [generated: true],
-              [[{:_, [], nil}], with_hits(then_hits, then_ast, state.token)]}
+             {:->, [generated: true], [[false], with_hits(else_hits, else_ast, state.token)]},
+             {:->, [generated: true], [[true], with_hits(then_hits, then_ast, state.token)]}
            ]
          ]
        ]}
@@ -795,24 +790,17 @@ defmodule Hering.Instrumenter do
     {then_id, state} = add_site(state, "branch", line, column, "then")
     {else_id, state} = add_site(state, "branch", line, column, "else")
 
-    variable = Macro.unique_var(:hering_cond, __MODULE__)
-
     do_hits = branch_hits(then_id, cond_ids, false, state.token)
     else_hits = branch_hits(else_id, cond_ids, true, state.token)
 
     rewritten =
       {:case, [generated: true, line: line, column: column],
        [
-         condition,
+         truthiness_case(condition),
          [
            do: [
-             {:->, [generated: true],
-              [
-                [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-                with_hits(do_hits, do_ast, state.token)
-              ]},
-             {:->, [generated: true],
-              [[{:_, [], nil}], with_hits(else_hits, else_ast, state.token)]}
+             {:->, [generated: true], [[false], with_hits(do_hits, do_ast, state.token)]},
+             {:->, [generated: true], [[true], with_hits(else_hits, else_ast, state.token)]}
            ]
          ]
        ]}
@@ -874,6 +862,9 @@ defmodule Hering.Instrumenter do
     classification = Context.classify_unqualified(ctx, name, arity)
 
     cond do
+      classification == :opaque_scope ->
+        {:unknown_macro, meta}
+
       classification == :kernel_macro and name in [:if, :unless] and length(args) == 1 and
           Keyword.keyword?(hd(args)) ->
         {:kernel_if, name, meta, hd(args)}
@@ -901,6 +892,9 @@ defmodule Hering.Instrumenter do
     classification = Context.classify_remote(ctx, target, name, arity)
 
     cond do
+      classification == :opaque_scope ->
+        {:unknown_macro, meta}
+
       classification == :kernel_macro and name in [:if, :unless] and length(args) == 1 and
           Keyword.keyword?(hd(args)) ->
         {:kernel_if, name, meta, hd(args)}
@@ -941,6 +935,9 @@ defmodule Hering.Instrumenter do
          state
        ) do
     cond do
+      classification == :opaque_scope ->
+        mark_opaque_call(node, meta, state)
+
       classification in [:local_macro, :imported_macro] ->
         state =
           state
@@ -950,6 +947,7 @@ defmodule Hering.Instrumenter do
             "macro expansion is not instrumented; call reported unsupported"
           )
           |> mark_unknown(["condition"])
+          |> mark_scope_opaque()
 
         {node, state}
 
@@ -974,6 +972,9 @@ defmodule Hering.Instrumenter do
          state
        ) do
     cond do
+      classification == :opaque_scope ->
+        mark_opaque_call(node, meta, state)
+
       classification == :kernel_macro and name in [:if, :unless] and length(args) == 2 and
           Keyword.keyword?(Enum.at(args, 1)) ->
         if name == :if do
@@ -1000,6 +1001,7 @@ defmodule Hering.Instrumenter do
             "macro expansion is not instrumented; call reported unsupported"
           )
           |> mark_unknown(["condition"])
+          |> mark_scope_opaque()
 
         {node, state}
 
@@ -1019,8 +1021,25 @@ defmodule Hering.Instrumenter do
       |> add_unsupported_at("branch", meta, reason)
       |> add_unsupported_at("condition", meta, reason)
       |> mark_unknown(["branch", "condition"])
+      |> mark_scope_opaque()
 
     {node, state}
+  end
+
+  defp mark_opaque_call(node, meta, state) do
+    reason = "lexical scope is uncertain after opaque expansion; call reported unsupported"
+
+    state =
+      state
+      |> add_unsupported_at("branch", meta, reason)
+      |> add_unsupported_at("condition", meta, reason)
+      |> mark_unknown(["branch", "condition"])
+
+    {node, state}
+  end
+
+  defp mark_scope_opaque(state) do
+    %{state | context: Context.mark_opaque(state.context)}
   end
 
   defp walk_generic({form, meta, args}, state) when is_list(args) do
@@ -1252,48 +1271,64 @@ defmodule Hering.Instrumenter do
     {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
     {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
 
-    variable = Macro.unique_var(:hering_left, __MODULE__)
+    case op do
+      :&& ->
+        variable = Macro.unique_var(:hering_left, __MODULE__)
 
-    clauses =
-      case op do
-        :&& ->
-          [
-            {:->, [generated: true],
-             [
-               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-               with_hits(
-                 [left_cond_id(left_cond, false), skipped_id],
-                 variable,
-                 state.token
-               )
-             ]},
-            {:->, [generated: true],
-             [
-               [variable],
-               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
-             ]}
-          ]
+        clauses = [
+          {:->, [generated: true],
+           [
+             [false],
+             with_hits([left_cond_id(left_cond, false), skipped_id], false, state.token)
+           ]},
+          {:->, [generated: true],
+           [[nil], with_hits([left_cond_id(left_cond, false), skipped_id], nil, state.token)]},
+          {:->, [generated: true],
+           [
+             [variable],
+             with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
+           ]}
+        ]
 
-        :|| ->
-          [
-            {:->, [generated: true],
-             [
-               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
-             ]},
-            {:->, [generated: true],
-             [
-               [variable],
-               with_hits(
-                 [left_cond_id(left_cond, true), skipped_id],
-                 variable,
-                 state.token
-               )
-             ]}
-          ]
-      end
+        {case_rewrite(left, line, column, clauses), state}
 
-    {case_rewrite(left, line, column, clauses), state}
+      :|| ->
+        left_var = Macro.unique_var(:hering_left, __MODULE__)
+
+        rewritten =
+          {:__block__, [generated: true],
+           [
+             {:=, [generated: true], [left_var, left]},
+             {:case, [generated: true, line: line, column: column],
+              [
+                truthiness_case(left_var),
+                [
+                  do: [
+                    {:->, [generated: true],
+                     [
+                       [false],
+                       with_hits(
+                         [left_cond_id(left_cond, false), evaluated_id],
+                         right,
+                         state.token
+                       )
+                     ]},
+                    {:->, [generated: true],
+                     [
+                       [true],
+                       with_hits(
+                         [left_cond_id(left_cond, true), skipped_id],
+                         left_var,
+                         state.token
+                       )
+                     ]}
+                  ]
+                ]
+              ]}
+           ]}
+
+        {rewritten, state}
+    end
   end
 
   # --- Decision and condition helpers -----------------------------------
@@ -1369,11 +1404,8 @@ defmodule Hering.Instrumenter do
        expr,
        [
          do: [
-           {:->, [generated: true],
-            [
-              [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-              block(hit_call(token, false_id), variable)
-            ]},
+           {:->, [generated: true], [[false], block(hit_call(token, false_id), false)]},
+           {:->, [generated: true], [[nil], block(hit_call(token, false_id), nil)]},
            {:->, [generated: true], [[variable], block(hit_call(token, true_id), variable)]}
          ]
        ]
@@ -1459,6 +1491,20 @@ defmodule Hering.Instrumenter do
   defp walk_literal_payload(payload, state), do: {payload, state}
 
   # --- Generated code helpers -------------------------------------------
+
+  defp truthiness_case(condition) do
+    {:case, [generated: true],
+     [
+       condition,
+       [
+         do: [
+           {:->, [generated: true], [[false], false]},
+           {:->, [generated: true], [[nil], false]},
+           {:->, [generated: true], [[{:_, [], nil}], true]}
+         ]
+       ]
+     ]}
+  end
 
   defp case_rewrite(left, line, column, clauses) do
     {:case, [generated: true, line: line, column: column], [left, [do: clauses]]}

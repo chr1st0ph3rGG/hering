@@ -81,6 +81,40 @@ defmodule HeringWP27Fixtures.DefaultFunction do
   def compute(value, factor \\ 2), do: {value, factor}
 end
 
+defmodule HeringWP29Fixtures.MacroIn do
+  defmacro unquote(:in)(left, right) do
+    quote do: {:user_in, unquote(left), unquote(right)}
+  end
+end
+
+defmodule HeringWP29Fixtures.UsingInjector do
+  defmacro __using__(_opts) do
+    Process.put(:hering_wp29_use_count, Process.get(:hering_wp29_use_count, 0) + 1)
+
+    quote do
+      import Kernel, except: [if: 2]
+      import HeringWP27Fixtures.CustomIf, only: [if: 2]
+
+      defmacro injected_shape(ast) do
+        case ast do
+          {:&&, _, _} -> :raw_andand
+          {:and, _, _} -> :raw_and
+          _ -> :rewritten
+        end
+      end
+    end
+  end
+end
+
+defmodule HeringWP29Fixtures.ScopeInjectionMacro do
+  defmacro inject_scope do
+    quote do
+      import Kernel, except: [if: 2]
+      import HeringWP27Fixtures.CustomIf, only: [if: 2]
+    end
+  end
+end
+
 defmodule HeringWP27.ScopeOperatorRegressionTest do
   use ExUnit.Case, async: false
 
@@ -938,6 +972,508 @@ defmodule HeringWP27.ScopeOperatorRegressionTest do
 
       assert {:ok, _session} =
                Session.start_source(source, "test/fixtures/wp27_quotes.ex", strict: true)
+    end
+  end
+
+  describe "WP29 grouped directives and atom import filters" do
+    test "grouped alias resolves macro and function targets without speculative rewrite" do
+      source = """
+      defmodule HeringWP29.GroupedAlias do
+        require HeringWP27Fixtures.ScopeMacro
+        alias HeringWP27Fixtures.{ScopeMacro, ScopeFunction}
+
+        def macro_run(x), do: ScopeMacro.pick(x && x)
+        def function_run(x), do: ScopeFunction.pick(x && x)
+      end
+      """
+
+      macro_line = line_of(source, "def macro_run")
+      function_line = line_of(source, "def function_run")
+
+      report_macro =
+        assert_same(
+          source,
+          "test/fixtures/wp29_grouped_alias.ex",
+          HeringWP29.GroupedAlias,
+          fn mod -> mod.macro_run(true) end
+        )
+
+      assert unsupported_lines(report_macro, "branch", "macro expansion") == [macro_line]
+      assert sites_on_line(report_macro, "branch", macro_line) == []
+      assert sites_on_line(report_macro, "condition", macro_line) == []
+      assert completeness(report_macro)["branch"] == "incomplete"
+      assert completeness(report_macro)["condition"] == "unknown"
+
+      report_function =
+        assert_same(
+          source,
+          "test/fixtures/wp29_grouped_alias.ex",
+          HeringWP29.GroupedAlias,
+          fn mod -> mod.function_run(true) end
+        )
+
+      assert unsupported_lines(report_function, "branch", "macro expansion") == [macro_line]
+      assert line_hits(report_function, "branch", function_line, "evaluated") == 1
+      assert line_hits(report_function, "branch", function_line, "skipped") == 0
+      assert line_hits(report_function, "condition", function_line, "true") == 2
+      assert line_hits(report_function, "condition", function_line, "false") == 0
+    end
+
+    test "grouped import resolves each module and keeps known macro/function evidence" do
+      source = """
+      defmodule HeringWP29.GroupedImport do
+        import HeringWP27Fixtures.{PrivateDefaultMacro, DefaultFunction}
+
+        def macro_run(x), do: shape(x && x)
+        def function_run(x), do: compute(x && x)
+      end
+      """
+
+      macro_line = line_of(source, "def macro_run")
+      function_line = line_of(source, "def function_run")
+
+      report_macro =
+        assert_same(
+          source,
+          "test/fixtures/wp29_grouped_import.ex",
+          HeringWP29.GroupedImport,
+          fn mod -> mod.macro_run(true) end
+        )
+
+      assert unsupported_lines(report_macro, "branch", "macro expansion") == [macro_line]
+      assert unsupported_lines(report_macro, "branch", "unknown external") == []
+      assert sites_on_line(report_macro, "branch", macro_line) == []
+      assert sites_on_line(report_macro, "condition", macro_line) == []
+
+      report_function =
+        assert_same(
+          source,
+          "test/fixtures/wp29_grouped_import.ex",
+          HeringWP29.GroupedImport,
+          fn mod -> mod.function_run(true) end
+        )
+
+      assert unsupported_lines(report_function, "branch", "macro expansion") == [macro_line]
+      assert unsupported_lines(report_function, "branch", "unknown external") == []
+      assert line_hits(report_function, "branch", function_line, "evaluated") == 1
+      assert line_hits(report_function, "branch", function_line, "skipped") == 0
+      assert line_hits(report_function, "condition", function_line, "true") == 2
+    end
+
+    test "grouped require keeps qualified macro calls untouched" do
+      source = """
+      defmodule HeringWP29.GroupedRequire do
+        require HeringWP27Fixtures.{ScopeMacro}
+
+        def run(x), do: HeringWP27Fixtures.ScopeMacro.pick(x && x)
+      end
+      """
+
+      line = line_of(source, "def run")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_grouped_require.ex",
+          HeringWP29.GroupedRequire,
+          fn mod -> mod.run(true) end
+        )
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [line]
+      assert sites_on_line(report, "branch", line) == []
+      assert sites_on_line(report, "condition", line) == []
+    end
+
+    test "import with only :macros preserves macro arguments and unknown condition evidence" do
+      source = """
+      defmodule HeringWP29.OnlyMacros do
+        import HeringWP27Fixtures.ScopeMacro, only: :macros
+
+        def run(x), do: pick(x && x)
+      end
+      """
+
+      line = line_of(source, "def run")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_only_macros.ex",
+          HeringWP29.OnlyMacros,
+          fn mod -> mod.run(true) end
+        )
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [line]
+      assert sites_on_line(report, "branch", line) == []
+      assert sites_on_line(report, "condition", line) == []
+      assert completeness(report)["branch"] == "incomplete"
+      assert completeness(report)["condition"] == "unknown"
+    end
+
+    test "import with only :functions keeps ordinary function calls instrumented" do
+      source = """
+      defmodule HeringWP29.OnlyFunctions do
+        import HeringWP27Fixtures.ScopeFunction, only: :functions
+
+        def run(x), do: pick(x && x)
+      end
+      """
+
+      line = line_of(source, "def run")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_only_functions.ex",
+          HeringWP29.OnlyFunctions,
+          fn mod -> mod.run(true) end
+        )
+
+      assert report["unsupported"] == []
+      assert line_hits(report, "branch", line, "evaluated") == 1
+      assert line_hits(report, "branch", line, "skipped") == 0
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+    end
+
+    test "import Kernel only functions excludes Kernel decision macros explicitly" do
+      source = """
+      defmodule HeringWP29.KernelOnlyFunctions do
+        def run(x) do
+          import Kernel, only: :functions
+          import HeringWP27Fixtures.FunctionConditionals, only: [if: 2]
+          if(x, do: :yes, else: :no)
+        end
+      end
+      """
+
+      line = line_of(source, "if(x, do: :yes")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_kernel_only_functions.ex",
+          HeringWP29.KernelOnlyFunctions,
+          fn mod -> mod.run(true) end
+        )
+
+      assert report["unsupported"] == []
+      assert sites_on_line(report, "branch", line) == []
+      assert sites_on_line(report, "condition", line) == []
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+    end
+
+    test "import Kernel only macros keeps Kernel decisions supported" do
+      source = """
+      defmodule HeringWP29.KernelOnlyMacros do
+        import Kernel, only: :macros
+
+        def run_if(x), do: if(x, do: :yes, else: :no)
+
+        def run_andand(x) do
+          value = x && :right
+          {:result, value}
+        end
+      end
+      """
+
+      if_line = line_of(source, "def run_if")
+      andand_line = line_of(source, "value = x && :right")
+
+      report_if =
+        assert_same(
+          source,
+          "test/fixtures/wp29_kernel_only_macros.ex",
+          HeringWP29.KernelOnlyMacros,
+          fn mod -> mod.run_if(true) end
+        )
+
+      assert report_if["unsupported"] == []
+      assert line_hits(report_if, "branch", if_line, "then") == 1
+      assert line_hits(report_if, "branch", if_line, "else") == 0
+      assert line_hits(report_if, "condition", if_line, "true") == 1
+      assert line_hits(report_if, "condition", if_line, "false") == 0
+
+      assert completeness(report_if) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+
+      report_andand =
+        assert_same(
+          source,
+          "test/fixtures/wp29_kernel_only_macros.ex",
+          HeringWP29.KernelOnlyMacros,
+          fn mod -> mod.run_andand(true) end
+        )
+
+      assert report_andand["unsupported"] == []
+      assert line_hits(report_andand, "branch", andand_line, "evaluated") == 1
+      assert line_hits(report_andand, "branch", andand_line, "skipped") == 0
+      assert line_hits(report_andand, "condition", andand_line, "true") == 2
+      assert line_hits(report_andand, "condition", andand_line, "false") == 0
+    end
+
+    test "latest Kernel import replaces earlier restrictive import" do
+      source = """
+      defmodule HeringWP29.RepeatedKernelImports do
+        def run(x) do
+          import Kernel, only: [if: 2]
+          import Kernel, except: [if: 2]
+          import HeringWP27Fixtures.FunctionConditionals, only: :functions
+          if(x, do: :yes, else: :no)
+        end
+      end
+      """
+
+      line = line_of(source, "if(x, do: :yes")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_repeated_kernel_imports.ex",
+          HeringWP29.RepeatedKernelImports,
+          fn mod -> mod.run(true) end
+        )
+
+      assert report["unsupported"] == []
+      assert sites_on_line(report, "branch", line) == []
+      assert sites_on_line(report, "condition", line) == []
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+    end
+
+    test "later import of same module replaces earlier macro import" do
+      source = """
+      defmodule HeringWP29.RepeatedModuleImports do
+        import HeringWP27Fixtures.ScopeMacro, only: [pick: 1]
+        import HeringWP27Fixtures.ScopeMacro, except: [pick: 1]
+        import HeringWP27Fixtures.ScopeFunction, only: :functions
+
+        def run(x), do: pick(x && x)
+      end
+      """
+
+      line = line_of(source, "def run")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_repeated_module_imports.ex",
+          HeringWP29.RepeatedModuleImports,
+          fn mod -> mod.run(true) end
+        )
+
+      assert report["unsupported"] == []
+      assert line_hits(report, "branch", line, "evaluated") == 1
+      assert line_hits(report, "branch", line, "skipped") == 0
+      assert line_hits(report, "condition", line, "true") == 2
+      assert line_hits(report, "condition", line, "false") == 0
+    end
+
+    test "generated guards do not rely on Kernel.in under import exclusion" do
+      source = """
+      defmodule HeringWP29.ExceptIn do
+        import Kernel, except: [in: 2]
+
+        def run_if(x), do: if(x, do: :yes, else: :no)
+
+        def run_andand(x) do
+          value = x && :right
+          {:result, value}
+        end
+
+        def run_oror(x) do
+          value = x || :fallback
+          {:result, value}
+        end
+
+        def run_and(x) do
+          value = x and true
+          {:result, value}
+        end
+
+        def run_or(x) do
+          value = x or false
+          {:result, value}
+        end
+      end
+      """
+
+      if_line = line_of(source, "def run_if")
+      andand_line = line_of(source, "value = x && :right")
+      oror_line = line_of(source, "value = x || :fallback")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_except_in.ex",
+          HeringWP29.ExceptIn,
+          fn mod -> {mod.run_if(false), mod.run_andand(true), mod.run_oror(false)} end
+        )
+
+      assert report["unsupported"] == []
+      assert line_hits(report, "branch", if_line, "then") == 0
+      assert line_hits(report, "branch", if_line, "else") == 1
+      assert line_hits(report, "condition", if_line, "false") == 1
+      assert line_hits(report, "branch", andand_line, "evaluated") == 1
+      assert line_hits(report, "branch", andand_line, "skipped") == 0
+      assert line_hits(report, "branch", oror_line, "evaluated") == 1
+      assert line_hits(report, "branch", oror_line, "skipped") == 0
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+    end
+
+    test "generated guards do not resolve through a user macro named in/2" do
+      source = """
+      defmodule HeringWP29.UserInMacro do
+        import Kernel, except: [in: 2]
+        import HeringWP29Fixtures.MacroIn
+
+        def run_if(x), do: if(x, do: :yes, else: :no)
+
+        def run_andand(x) do
+          value = x && :right
+          {:result, value}
+        end
+      end
+      """
+
+      if_line = line_of(source, "def run_if")
+      andand_line = line_of(source, "value = x && :right")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_user_in_macro.ex",
+          HeringWP29.UserInMacro,
+          fn mod -> {mod.run_if(nil), mod.run_andand(false)} end
+        )
+
+      assert report["unsupported"] == []
+      assert line_hits(report, "branch", if_line, "then") == 0
+      assert line_hits(report, "branch", if_line, "else") == 1
+      assert line_hits(report, "condition", if_line, "false") == 1
+      assert line_hits(report, "branch", andand_line, "evaluated") == 0
+      assert line_hits(report, "branch", andand_line, "skipped") == 1
+      assert line_hits(report, "condition", andand_line, "false") == 1
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+    end
+  end
+
+  describe "WP29 opaque expansion boundaries" do
+    test "use injection is treated as opaque without speculative call rewrite" do
+      source = """
+      defmodule HeringWP29.UseScope do
+        use HeringWP29Fixtures.UsingInjector
+
+        def run_if(x), do: if(x, do: :yes, else: :no)
+        def run_injected(x), do: injected_shape(x && x)
+      end
+      """
+
+      use_line = line_of(source, "use HeringWP29Fixtures.UsingInjector")
+      if_line = line_of(source, "def run_if")
+      injected_line = line_of(source, "def run_injected")
+
+      Process.delete(:hering_wp29_use_count)
+      expected = baseline(source, HeringWP29.UseScope, fn mod -> mod.run_if(true) end)
+      assert Process.get(:hering_wp29_use_count, 0) == 1
+      Process.delete(:hering_wp29_use_count)
+
+      {actual, report} =
+        instrumented(source, "test/fixtures/wp29_use_scope.ex", fn mod -> mod.run_if(true) end)
+
+      assert Process.get(:hering_wp29_use_count, 0) == 1
+      assert actual == expected
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [use_line]
+      assert unsupported_lines(report, "branch", "opaque") == [if_line, injected_line]
+      assert sites_on_line(report, "branch", if_line) == []
+      assert sites_on_line(report, "condition", if_line) == []
+      assert sites_on_line(report, "branch", injected_line) == []
+      assert sites_on_line(report, "condition", injected_line) == []
+      assert completeness(report)["branch"] == "unknown"
+      assert completeness(report)["condition"] == "unknown"
+
+      report_injected =
+        assert_same(
+          source,
+          "test/fixtures/wp29_use_scope.ex",
+          HeringWP29.UseScope,
+          fn mod -> mod.run_injected(true) end
+        )
+
+      assert unsupported_lines(report_injected, "branch", "opaque") == [if_line, injected_line]
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, "test/fixtures/wp29_use_scope.ex", strict: true)
+
+      refute entries == []
+    end
+
+    test "opaque macro expansion injecting imports is not speculatively rewritten" do
+      source = """
+      defmodule HeringWP29.MacroInjectedScope do
+        require HeringWP29Fixtures.ScopeInjectionMacro
+        HeringWP29Fixtures.ScopeInjectionMacro.inject_scope()
+
+        def run(x), do: if(x, do: :yes, else: :no)
+      end
+      """
+
+      macro_line = line_of(source, "inject_scope()")
+      line = line_of(source, "def run")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp29_macro_injected_scope.ex",
+          HeringWP29.MacroInjectedScope,
+          fn mod -> mod.run(true) end
+        )
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [macro_line]
+      assert unsupported_lines(report, "branch", "opaque") == [line]
+      assert sites_on_line(report, "branch", line) == []
+      assert sites_on_line(report, "condition", line) == []
+      assert completeness(report)["branch"] == "unknown"
+      assert completeness(report)["condition"] == "unknown"
     end
   end
 end
