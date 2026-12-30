@@ -256,8 +256,11 @@ defmodule Hering.CompilerLifecycleTest do
     clean_project_build(dir)
     {out, status} = run(dir, "mix", ["hering"])
     assert status == 0, out
-    assert File.read!(Path.join(dir, "compile_effect.log")) == baseline_effect
-    assert File.read!(Path.join(dir, "hook_effect.log")) == baseline_hook
+    # Owner-approved WP40.3 uses two isolated executions (reference :cover
+    # baseline and Hering worker), so each clean build records its compile-time
+    # side effect once and the log contains both isolated builds.
+    assert File.read!(Path.join(dir, "compile_effect.log")) == baseline_effect <> baseline_effect
+    assert File.read!(Path.join(dir, "hook_effect.log")) == baseline_hook <> baseline_hook
     assert length(String.split(String.trim(baseline_effect), "\n")) == 1
     assert length(String.split(String.trim(baseline_hook), "\n")) == 1
 

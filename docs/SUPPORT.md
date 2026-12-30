@@ -464,3 +464,24 @@ instrumentation with an `unsupported_lifecycle` error and no report is
 published. `mix test --cover` with `Hering.MixAdapter` and the in-process
 `Hering.Session` fixture APIs remain compatibility/single-fixture interfaces;
 they do not provide VM-level isolation for concurrent same-module runs.
+
+
+## Separate isolated :cover line reference (WP40.3, owner-approved)
+
+For the zero-argument standalone worker path (`mix hering`, including passed
+ExUnit options), the line metric is measured by a second isolated BEAM run of
+the unmodified project using the original built-in Mix `:cover` tool
+(`mix test --cover --export-coverage ...`). The Hering worker executes the same
+test selection/options with the same explicit seed in its own isolated build,
+and its statement/function/branch/condition inventories and hits are unchanged.
+A combined report is published only if the baseline and worker test result sets
+(test identities and outcomes) are identical; differing results fail the run
+with no report. Exported coverdata is analyzed through OTP `:cover` line
+counts and mapped to project-relative files; mapping errors or malformed cover
+data fail closed. Provenance records `line_backend = "otp_cover_separate_run"`
+and `line_origin = "isolated_mix_test_cover_reference"`. The in-process
+`Hering.MixAdapter`/fixture session keep legacy statement-derived line
+semantics and the original identity; they are not claimed to have separate-run
+line parity and cannot merge with separate-run reports. Runtime cost includes
+both isolated test runs; measure it with the existing ecosystem benchmark
+(`duration_seconds` for the `hering` mode versus `baseline`/`native`).
