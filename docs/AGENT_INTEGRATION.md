@@ -373,6 +373,18 @@ cannot be disproved by validating JSON alone.
    finalization. Mix test or fixture completion alone does not prove arbitrary
    application processes (for example supervised application servers) have
    stopped, and hits from processes that outlive the boundary are not admitted.
+   Finalization waits for admitted in-flight writers and collects counts in the
+   claiming caller after an atomic registry claim, not inside the shared
+   GenServer; a suspended/killed writer that left the in-flight count nonzero
+   makes finalization fail closed without blocking unrelated registry
+   starts/releases. `active_writers` lists only known writer processes that
+   registered admitted hits and are still alive (excluding the finalizer and
+   registry owner); a live process that has not yet written is not listed and
+   is not proof of quiescence. Explicit token reuse is supported: after a run
+   closes and a newer run reserves the same token string, an old embedded token
+   string (or a late record from a process that never wrote before) can count
+   into the newer run. Token-generation/auth changes require a separate
+   contract decision.
 
 ## Seeded mutant checks
 
