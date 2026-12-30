@@ -45,6 +45,16 @@ MIX_ENV=test mix hering --only integration
 The report still includes the whole instrumented project, including uncalled
 functions. Each run replaces the previous report.
 
+Generate an interactive offline report from the existing JSON:
+
+```sh
+MIX_ENV=test mix hering.html
+```
+
+Open `cover/hering.html` in a browser. It includes the source text; verify its
+scope before sharing. All five metrics, site outcomes, unsupported/excluded
+locations, source search and filters are available without rerunning tests.
+
 ## What does Hering find?
 
 ```elixir
@@ -105,7 +115,7 @@ jq '.unsupported[] | {file,line,column,kind,reason}' cover/hering.json
 | Gate checks source hashes and scope | No equivalent | No documented equivalent | Yes |
 | Local changed-line gate | No built-in gate | No documented equivalent | Limited, API |
 | Test partition/shard aggregation | Yes | Yes | Yes, API |
-| HTML report | Yes | Yes | No |
+| HTML report | Yes | Yes | Yes, all five metrics |
 | JSON report | No built-in | Yes | Yes |
 | LCOV / Cobertura | No built-in | Yes (LCOV experimental) | Yes, API |
 | Coveralls.io integration | No built-in | Yes | No |
@@ -182,6 +192,7 @@ are separate from untested sites; more tests cannot fix missing instrumentation.
 | `Hering.Gate.evaluate(report, policy)` | Custom policy, including selected metrics |
 | `Hering.Diff.evaluate(report, diff, source_root: root)` | 100% changed-site gate; incomplete evidence fails, multiline mapping is heuristic |
 | `Hering.Merge.merge(reports)` | Sum compatible shard hit counts, not percentages |
+| `Hering.Export.Html.render(report, root)` | Standalone HTML with verified original sources |
 | `Hering.Export.Lcov.render(report)` | LCOV export |
 | `Hering.Export.Cobertura.render(report)` | Cobertura XML export |
 
