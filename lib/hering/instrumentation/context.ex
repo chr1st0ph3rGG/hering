@@ -11,6 +11,8 @@ defmodule Hering.Instrumentation.Context do
   macro arguments untouched and report them explicitly.
   """
 
+  alias Hering.Instrumentation.ModulePath
+
   @type module_info :: %{
           public_macros: MapSet.t({atom(), non_neg_integer()}),
           private_macros: MapSet.t({atom(), non_neg_integer()}),
@@ -80,44 +82,12 @@ defmodule Hering.Instrumentation.Context do
 
   @spec resolve_module(map(), Macro.t()) :: module() | :unknown
   def resolve_module(ctx, ast) do
-    case unwrap_block(ast) do
-      {:__aliases__, _meta, parts} ->
-        atoms = Enum.map(parts, &unwrap_literal/1)
-
-        case Enum.all?(atoms, &is_atom/1) do
-          true -> resolve_alias_parts(ctx, atoms)
-          false -> :unknown
-        end
-
-      {:__MODULE__, _meta, _args} ->
-        ctx.current_module || :unknown
-
-      atom when is_atom(atom) ->
-        if atom in [nil, true, false], do: :unknown, else: atom
-
-      _ ->
-        :unknown
-    end
+    ModulePath.resolve(ast, ctx.current_module, ctx.aliases)
   end
 
   @spec definition_module(map(), Macro.t()) :: module() | nil
   def definition_module(ctx, ast) do
-    case unwrap_block(ast) do
-      {:__aliases__, _meta, parts} ->
-        atoms = Enum.map(parts, &unwrap_literal/1)
-
-        if Enum.all?(atoms, &is_atom/1) do
-          relative_definition(ctx.current_module, atoms)
-        else
-          nil
-        end
-
-      {:__MODULE__, _meta, _args} ->
-        ctx.current_module
-
-      _ ->
-        nil
-    end
+    ModulePath.definition(ctx.current_module, ast)
   end
 
   @spec apply_directive(map(), Macro.t()) :: map()
@@ -243,7 +213,7 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp grouped_modules(ctx, ast) do
-    case unwrap_block(ast) do
+    case ModulePath.unwrap_block(ast) do
       {{:., _dot_meta, [base, :{}]}, _meta, entries} when is_list(entries) ->
         case resolve_module(ctx, base) do
           base_module when is_atom(base_module) and base_module != :unknown ->
@@ -265,7 +235,7 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp grouped_child_module(base_module, {:__aliases__, _meta, parts}) do
-    atoms = Enum.map(parts, &unwrap_literal/1)
+    atoms = Enum.map(parts, &ModulePath.unwrap_literal/1)
 
     if atoms != [] and Enum.all?(atoms, &is_atom/1) do
       Module.concat([base_module | atoms])
@@ -391,7 +361,7 @@ defmodule Hering.Instrumentation.Context do
   defp scan({:quote, _meta, _args} = node, _parent, acc), do: {node, acc}
 
   defp scan({:defmodule, _meta, [alias_ast, body]} = node, parent, acc) do
-    name = definition_name(parent, alias_ast)
+    name = ModulePath.definition(parent, alias_ast)
 
     acc =
       if is_atom(name) and not is_nil(name) do
@@ -405,7 +375,7 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp scan({:defprotocol, _meta, [alias_ast, body]} = node, parent, acc) do
-    name = definition_name(parent, alias_ast)
+    name = ModulePath.definition(parent, alias_ast)
 
     acc =
       if is_atom(name) and not is_nil(name) do
@@ -419,13 +389,12 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp scan({:defimpl, _meta, [proto_ast, opts, body]} = node, parent, acc) do
-    protocol = definition_name(parent, proto_ast)
+    protocol = ModulePath.definition(parent, proto_ast)
 
     impl_names =
       opts
-      |> Keyword.get(:for, [])
-      |> unwrap_impl_types()
-      |> Enum.map(fn type -> definition_name(parent, type) end)
+      |> ModulePath.impl_types()
+      |> Enum.map(fn type -> ModulePath.definition(parent, type) end)
 
     acc =
       Enum.reduce(impl_names, acc, fn
@@ -515,7 +484,7 @@ defmodule Hering.Instrumentation.Context do
 
     required =
       Enum.count(args, fn arg ->
-        not match?({:\\, _, _}, unwrap_literal(arg))
+        not match?({:\\, _, _}, ModulePath.unwrap_literal(arg))
       end)
 
     Enum.to_list(required..total)
@@ -524,68 +493,13 @@ defmodule Hering.Instrumentation.Context do
   defp unwrap_head({:when, _meta, [head | _guards]}), do: unwrap_head(head)
 
   defp unwrap_head({{:unquote, _unquote_meta, [literal]}, meta, args} = head) do
-    case unwrap_literal(literal) do
+    case ModulePath.unwrap_literal(literal) do
       atom when is_atom(atom) and atom not in [nil, true, false] -> {atom, meta, args}
       _ -> head
     end
   end
 
   defp unwrap_head(head), do: head
-
-  defp definition_name(parent, alias_ast) do
-    case unwrap_block(alias_ast) do
-      {:__aliases__, _meta, parts} ->
-        atoms = Enum.map(parts, &unwrap_literal/1)
-
-        if Enum.all?(atoms, &is_atom/1) do
-          relative_definition(parent, atoms)
-        else
-          nil
-        end
-
-      {:__MODULE__, _meta, _args} ->
-        parent
-
-      atom when is_atom(atom) ->
-        atom
-
-      _ ->
-        nil
-    end
-  end
-
-  defp relative_definition(nil, atoms), do: concat_parts(atoms)
-
-  defp relative_definition(parent, atoms) do
-    case atoms do
-      [:"Elixir" | rest] when rest != [] -> concat_parts(rest)
-      _ -> Module.concat([parent | atoms])
-    end
-  end
-
-  defp resolve_alias_parts(ctx, atoms) do
-    case atoms do
-      [] ->
-        :unknown
-
-      [:"Elixir" | rest] when rest != [] ->
-        concat_parts(rest)
-
-      [first | rest] ->
-        case Map.get(ctx.aliases, first) do
-          nil -> concat_parts(atoms)
-          mod when rest == [] -> mod
-          mod -> Module.concat([mod | rest])
-        end
-    end
-  end
-
-  defp concat_parts(parts) do
-    case parts do
-      [:"Elixir" | rest] when rest != [] -> Module.concat(rest)
-      _ -> Module.concat(parts)
-    end
-  end
 
   # --- Imports and aliases ---------------------------------------------
 
@@ -709,17 +623,11 @@ defmodule Hering.Instrumentation.Context do
   # --- Small term helpers ----------------------------------------------
 
   defp alias_parts(ast) do
-    case unwrap_block(ast) do
-      {:__aliases__, _meta, parts} -> Enum.map(parts, &unwrap_literal/1)
-      other -> [unwrap_literal(other)]
+    case ModulePath.unwrap_block(ast) do
+      {:__aliases__, _meta, parts} -> Enum.map(parts, &ModulePath.unwrap_literal/1)
+      other -> [ModulePath.unwrap_literal(other)]
     end
   end
-
-  defp unwrap_block({:__block__, _meta, [inner]}), do: unwrap_block(inner)
-  defp unwrap_block(other), do: other
-
-  defp unwrap_literal({:__hering_literal__, _meta, [value]}), do: unwrap_literal(value)
-  defp unwrap_literal(other), do: other
 
   defp plain_term({:__hering_literal__, _meta, [value]}), do: plain_term(value)
 
@@ -736,13 +644,6 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp plain_term(other), do: other
-
-  defp unwrap_impl_types({:__hering_literal__, _meta, [payload]}),
-    do: unwrap_impl_types(payload)
-
-  defp unwrap_impl_types({:__block__, _meta, [inner]}), do: unwrap_impl_types(inner)
-  defp unwrap_impl_types(list) when is_list(list), do: list
-  defp unwrap_impl_types(single), do: [single]
 
   defp empty_info do
     %{

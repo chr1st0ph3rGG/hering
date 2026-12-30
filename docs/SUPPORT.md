@@ -344,6 +344,38 @@ include non-blocking finalization, crashed-waiter cleanup, PD bound, token
 reuse and existing concurrency/late-record controls. Runner:
 `benchmarks/runtime/README.md`; evidence: `.hering/evidence/WP34.md`.
 
+## Module-path consolidation and nested __MODULE__ fix (WP35)
+
+`Hering.Instrumentation.ModulePath` is now the single internal resolver for
+annotated source module paths/definitions shared by
+`Hering.Instrumentation.Context` (scope/index) and `Hering.Instrumenter`
+(report module list/ordered collection). It owns:
+`definition/2` (relative nested modules, absolute `Elixir.` aliases,
+`__MODULE__` segments, annotated literal/block wrappers, plain atoms),
+`resolve/3` (alias-aware reference resolution), `module_names/1` (ordered
+defmodule/defprotocol/defimpl collection, quoted AST skipped), `impl_types/1`
+and the shared wrapper-unwrap helpers. The duplicated private
+`collect_modules/alias_to_module` and `definition_name/relative_definition`
+implementations were removed.
+
+This fixes a reproduced crash on nested definitions such as
+`defmodule __MODULE__.Child` inside an enclosing module: previously
+`Context.initial/2` omitted the child and `Instrumenter.instrument/3` raised
+`FunctionClauseError` in `:elixir_aliases.do_concat/2`; now the child resolves
+to `Enclosing.Child`, indexes in context and instruments with baseline parity
+and exact branch/condition hits. Existing public APIs, canonical schema,
+deterministic site IDs, inventories and hit counts remain unchanged (same
+working forms produce identical fixture inventories; verified across existing
+source/regression suites and an inventory-hash comparison on 32 unchanged
+repository sources). Design/evidence: `.hering/evidence/wp35/proposal.md`,
+`.hering/evidence/WP35.md`.
+
+WP38 overlap: `defimpl` lexical traversal scope, concrete implementation
+identity alignment with compiler names, local macro classification and
+sibling implementation isolation remain WP38 investigation/repair work; WP35
+only centralizes existing module-name resolution/collection. WP38 must reuse
+`ModulePath` instead of adding a second resolver.
+
 ## Independent regression and release evidence (WP22)
 
 Release evidence is independently auditable from the exact commit and runtime:
@@ -378,11 +410,11 @@ required.
 ## Open best-effort hardening work
 
 [WP29-WP35](superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
-register additional regression hypotheses and bounded remedies; WP29–WP34 are
+register additional regression hypotheses and bounded remedies; WP29–WP35 are
 implemented above (lexical scope/imports, quote options, race-safe publication
 ownership, conservative diff mapping, bounded build identity, runtime profiling
-and bounded PD/finalization repairs), while later targeted validation items
-remain open. Build freshness remains opt-in and is a bounded fingerprint, not a
+and bounded PD/finalization repairs, shared module-path resolution), while
+later targeted validation items (WP36–WP39) remain open. Build freshness remains opt-in and is a bounded fingerprint, not a
 reproducible-build proof. These items do not supersede the compiler NO-GO or
 weaken existing strict gates. New findings require reproduction before being
 treated as confirmed.
