@@ -29,6 +29,11 @@ defmodule Hering.Gate do
     * `require_freshness` - `false` (default); when `true`, either a verified
       `source_root` or a matching `snapshot` identity is required. Stale or
       unverifiable reports fail closed with a `provenance` failure.
+    * `require_build_freshness` - `false` (default); when `true`, requires a
+      verified `source_root` plus optional report `"build"` metadata matching
+      the current trusted build context (runtime, Hering source digest, safe
+      lock projection, allowlisted compile config). Missing/unavailable/
+      mismatched build evidence fails closed with a `provenance` failure.
 
   The report is validated through `Hering.Report.validate!/1` before any
   threshold or policy evaluation; malformed or summary-only reports raise
@@ -112,7 +117,8 @@ defmodule Hering.Gate do
     }
 
     result =
-      if policy.source_root != nil or policy.snapshot != nil or policy.require_freshness do
+      if policy.source_root != nil or policy.snapshot != nil or policy.require_freshness or
+           policy.require_build_freshness do
         Map.put(result, "provenance", %{
           "verified" => provenance_result == :ok,
           "failure" => if(match?({:error, _}, provenance_result), do: inspect(provenance_result))
@@ -125,24 +131,59 @@ defmodule Hering.Gate do
   end
 
   defp verify_provenance(report, policy) do
-    cond do
-      policy.source_root != nil and policy.snapshot != nil ->
-        with :ok <- Report.verify_sources(report, policy.source_root),
-             :ok <- Report.verify_snapshot(report, policy.snapshot) do
+    base_result =
+      cond do
+        policy.source_root != nil and policy.snapshot != nil ->
+          with :ok <- Report.verify_sources(report, policy.source_root),
+               :ok <- Report.verify_snapshot(report, policy.snapshot) do
+            :ok
+          end
+
+        policy.source_root != nil ->
+          Report.verify_sources(report, policy.source_root)
+
+        policy.snapshot != nil ->
+          Report.verify_snapshot(report, policy.snapshot)
+
+        policy.require_freshness ->
+          {:error, :missing_freshness_evidence}
+
+        true ->
           :ok
-        end
+      end
 
-      policy.source_root != nil ->
-        Report.verify_sources(report, policy.source_root)
+    case base_result do
+      :ok when policy.require_build_freshness ->
+        verify_build_freshness(report, policy.source_root)
 
-      policy.snapshot != nil ->
-        Report.verify_snapshot(report, policy.snapshot)
+      other ->
+        other
+    end
+  end
 
-      policy.require_freshness ->
-        {:error, :missing_freshness_evidence}
+  defp verify_build_freshness(report, source_root) do
+    root = Path.expand(source_root)
+    expected = Report.build_identity(project_root: root, mix_config: current_project_config(root))
+    Report.verify_build(report, expected)
+  end
 
-      true ->
-        :ok
+  defp current_project_config(root) do
+    try do
+      case Mix.Project.project_file() do
+        project_file when is_binary(project_file) ->
+          if project_file |> Path.expand() |> Path.dirname() == root do
+            Mix.Project.config()
+          else
+            nil
+          end
+
+        _other ->
+          nil
+      end
+    rescue
+      _exception -> nil
+    catch
+      _kind, _reason -> nil
     end
   end
 
@@ -150,6 +191,10 @@ defmodule Hering.Gate do
     case error do
       :missing_provenance -> "missing_provenance"
       :missing_freshness_evidence -> "missing_freshness_evidence"
+      :missing_build_identity -> "build_missing"
+      {:build_unavailable, _field, _reason} -> "build_unavailable"
+      {:build_mismatch, _field} -> "build_mismatch"
+      {:invalid_build_identity, _reason} -> "build_unavailable"
       {:instrumentation_mismatch, _} -> "instrumentation_mismatch"
       {:snapshot_mismatch, _, _} -> "snapshot_mismatch"
       {:source_hash_mismatch, _, _, _} -> "source_hash_mismatch"
@@ -283,6 +328,17 @@ defmodule Hering.Gate do
       raise ArgumentError, "invalid require_freshness: #{inspect(require_freshness)}"
     end
 
+    require_build_freshness = Map.get(policy, "require_build_freshness", false)
+
+    unless is_boolean(require_build_freshness) do
+      raise ArgumentError,
+            "invalid require_build_freshness: #{inspect(require_build_freshness)}"
+    end
+
+    if require_build_freshness and is_nil(source_root) do
+      raise ArgumentError, "require_build_freshness requires source_root"
+    end
+
     validate_metric_names!(Map.keys(thresholds) ++ required, "policy")
 
     %{
@@ -292,7 +348,8 @@ defmodule Hering.Gate do
       allow_zero_denominator: allow_zero,
       source_root: source_root,
       snapshot: snapshot,
-      require_freshness: require_freshness
+      require_freshness: require_freshness,
+      require_build_freshness: require_build_freshness
     }
   end
 

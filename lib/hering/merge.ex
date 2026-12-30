@@ -14,7 +14,9 @@ defmodule Hering.Merge do
   site inventories (site IDs, spans, kinds, outcomes), and
   `unsupported`/`excluded` metadata must match. Reports without a `"result"`
   key remain without one; a `"result"` key on shards (as produced by the
-  contract adapter) is dropped.
+  contract adapter) is dropped. Optional build metadata is preserved when all
+  shards agree; legacy all-absent shards stay compatible; mixed or mismatched
+  build context fails closed with `{:build_mismatch, field}`.
   """
 
   alias Hering.Report
@@ -32,7 +34,8 @@ defmodule Hering.Merge do
              {:ok, unsupported} <- merge_locations(reports, "unsupported"),
              {:ok, excluded} <- merge_locations(reports, "excluded"),
              {:ok, completeness} <- merge_completeness(reports),
-             {:ok, provenance} <- merge_provenance(reports) do
+             {:ok, provenance} <- merge_provenance(reports),
+             {:ok, build} <- merge_build(reports) do
           try do
             report = Report.build(files, sites, unsupported, excluded, completeness)
 
@@ -40,6 +43,12 @@ defmodule Hering.Merge do
               case provenance do
                 nil -> report
                 prov -> Report.put_provenance(report, prov["scope"])
+              end
+
+            report =
+              case build do
+                nil -> report
+                build_identity -> Report.put_build(report, build_identity)
               end
 
             {:ok, report}
@@ -110,6 +119,12 @@ defmodule Hering.Merge do
         case Map.fetch(report, "provenance") do
           {:ok, provenance} -> Map.put(synthetic, "provenance", provenance)
           :error -> synthetic
+        end
+
+      canonical =
+        case Map.fetch(report, "build") do
+          {:ok, build} -> Map.put(canonical, "build", build)
+          :error -> canonical
         end
 
       _validated = Report.validate!(canonical)
@@ -224,6 +239,51 @@ defmodule Hering.Merge do
         case mismatch do
           nil -> {:ok, first}
           key -> {:error, {:provenance_mismatch, key}}
+        end
+    end
+  end
+
+  defp merge_build(reports) do
+    builds = Enum.map(reports, &Map.get(&1, "build"))
+
+    cond do
+      Enum.all?(builds, &is_nil/1) ->
+        {:ok, nil}
+
+      Enum.any?(builds, &is_nil/1) ->
+        {:error, {:build_mismatch, "build"}}
+
+      true ->
+        normalized =
+          try do
+            Enum.map(builds, &Report.normalize_build_identity!/1)
+          rescue
+            exception in ArgumentError ->
+              {:error, {:invalid_report, Exception.message(exception)}}
+          end
+
+        case normalized do
+          {:error, _reason} = error ->
+            error
+
+          [first | rest] ->
+            fields = ["runtime", "hering", "lock", "compile_config"]
+
+            mismatch =
+              Enum.find(fields, fn field ->
+                Enum.any?(rest, fn other -> other["context"][field] != first["context"][field] end)
+              end)
+
+            cond do
+              mismatch != nil ->
+                {:error, {:build_mismatch, mismatch}}
+
+              Enum.any?(rest, &(&1["fingerprint"] != first["fingerprint"])) ->
+                {:error, {:build_mismatch, "fingerprint"}}
+
+              true ->
+                {:ok, first}
+            end
         end
     end
   end

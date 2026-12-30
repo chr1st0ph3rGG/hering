@@ -269,6 +269,34 @@ prefixes:
 - Exact end spans for every construct are not promised; a schema-v2 span
   migration is separate follow-up work.
 
+## Build identity and build freshness (WP33)
+
+`mix hering` and the Mix adapter now emit optional top-level `"build"` metadata
+(schema version 1) alongside the unchanged source provenance/snapshot identity:
+runtime versions, Hering version plus source-code digest, a safe canonical
+`mix.lock` projection (`present`/`absent`/`unavailable` distinct; URLs/raw
+entries/absolute paths excluded; path dependencies flagged untracked), and an
+allowlisted compile-config digest (safe scalar/atom options only; unknown/path
+values -> unavailable; no raw config/secrets). A canonical fingerprint binds
+the context. `Report.build_identity/1` captures it, `Report.put_build/2`
+attaches it, and `Report.verify_build/2` verifies it separately from source
+freshness: legacy/missing -> `missing_build_identity`, unavailable/untracked
+path deps -> `build_unavailable`, first deterministic field mismatch ->
+`build_mismatch` (all fail closed; unavailable never equals equality).
+
+Opt-in Gate policy `require_build_freshness: true` / CLI
+`--require-build-freshness` requires verified `--source-root` with the current
+Mix project at that root and reports provenance failures `build_missing`,
+`build_unavailable`, `build_mismatch`; default Gate behavior and legacy reports
+without `"build"` remain unchanged. `Merge.merge/1` preserves identical build
+metadata, keeps legacy all-absent shards compatible, and rejects mixed or
+mismatched build metadata with `{:build_mismatch, field}`. This is a bounded
+fingerprint, not a reproducible-build proof: env vars, native toolchain,
+runtime config, omitted git URL/options, path-dependency contents and other
+compile-time external effects are untracked/excluded. Evidence:
+`.hering/evidence/WP33.md`, `.hering/evidence/wp33/`; design:
+[ADR 0005](adr/0005-build-identity-proposal.md).
+
 ## Independent regression and release evidence (WP22)
 
 Release evidence is independently auditable from the exact commit and runtime:
@@ -303,12 +331,14 @@ required.
 ## Open best-effort hardening work
 
 [WP29-WP35](superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
-register additional regression hypotheses and bounded remedies; WP29–WP32 are
+register additional regression hypotheses and bounded remedies; WP29–WP33 are
 implemented above (lexical scope/imports, quote options, race-safe publication
-ownership, conservative diff mapping), while source versus build identity
-(WP33) and runtime profiling (WP34) remain open. They do not supersede the
-compiler NO-GO or weaken existing strict gates. New findings require
-reproduction before being treated as confirmed.
+ownership, conservative diff mapping, bounded build identity), while runtime
+profiling (WP34) and the later targeted validation items remain open. Build
+freshness remains opt-in and is a bounded fingerprint, not a reproducible-build
+proof. These items do not supersede the compiler NO-GO or weaken existing
+strict gates. New findings require reproduction before being treated as
+confirmed.
 
 ## Compilation lifecycle and worker isolation (WP17/WP18)
 

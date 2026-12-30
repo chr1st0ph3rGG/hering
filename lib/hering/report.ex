@@ -11,13 +11,18 @@ defmodule Hering.Report do
   (`incomplete` for metrics with unsupported entries, otherwise `unknown`) and
   never returns `complete`; explicit complete evidence must be supplied with
   `build/5`.
+
+  Optional top-level `"build"` metadata (schema version 1) is validated and
+  preserved separately from source provenance/snapshot identity; build
+  freshness verification is opt-in and does not turn source identity into a
+  reproducible-build proof.
   """
 
   alias Hering.Site
 
   @schema_version 1
   @report_keys ~w(schema_version files sites unsupported excluded summary completeness)
-  @optional_report_keys ~w(result provenance)
+  @optional_report_keys ~w(result provenance build)
   @provenance_keys ~w(schema_version instrumentation scope snapshot)
   @scope_keys ~w(mode files roots extensions exclusions)
   @summary_keys ~w(covered total percent)
@@ -25,7 +30,38 @@ defmodule Hering.Report do
   @site_keys ~w(id file line column kind outcome hits)
   @location_keys ~w(file line column kind reason)
   @file_keys ~w(path sha256)
+  @build_keys ~w(schema_version fingerprint context)
+  @build_context_keys ~w(runtime hering lock compile_config)
+  @compile_option_allowlist ~w(debug_info docs warnings_as_errors no_warnings ignore_module_conflict verbose relative_paths dump_unused)
+  @default_compilers ~w(yecc leex erlang elixir)
   @hex64 ~r/\A[0-9a-f]{64}\z/
+
+  @hering_lib_root Path.expand("..", __DIR__)
+
+  @hering_source_files @hering_lib_root
+                       |> Path.join("**/*.ex")
+                       |> Path.wildcard()
+                       |> Enum.map(&Path.relative_to(&1, @hering_lib_root))
+                       |> Enum.sort()
+
+  for rel <- @hering_source_files do
+    @external_resource Path.join(@hering_lib_root, rel)
+  end
+
+  @hering_code_digest (
+                        entries =
+                          Enum.map(@hering_source_files, fn rel ->
+                            content = File.read!(Path.join(@hering_lib_root, rel))
+
+                            [
+                              <<byte_size(rel)::unsigned-big-32, rel::binary>>,
+                              <<byte_size(content)::unsigned-big-32, content::binary>>
+                            ]
+                          end)
+
+                        :crypto.hash(:sha256, IO.iodata_to_binary(entries))
+                        |> Base.encode16(case: :lower)
+                      )
 
   @doc """
   Returns the accepted instrumentation identity (name, version and config)
@@ -56,6 +92,102 @@ defmodule Hering.Report do
     provenance = build_provenance(report["files"], scope, opts)
     normalize_provenance!(provenance, report["files"])
     Map.put(report, "provenance", provenance)
+  end
+
+  @doc """
+  Captures a bounded, versioned build-context identity.
+
+  The optional `"build"` report metadata is separate from source provenance:
+  it records runtime versions, the resolved Hering source digest, a safe
+  dependency-lock projection (present/absent/unavailable distinguished) and an
+  allowlisted compile-config digest. No raw lock/config/env/secret values or
+  absolute paths are included. Optional capture overrides (`:runtime`,
+  `:hering`, `:lock`, `:compile_config`) accept already-shaped context groups
+  for deterministic verification/tests.
+  """
+  @spec build_identity(keyword()) :: map()
+  def build_identity(opts \\ []) when is_list(opts) do
+    unless Keyword.keyword?(opts) do
+      raise ArgumentError, "build_identity options must be a keyword list"
+    end
+
+    unknown =
+      Keyword.keys(opts) --
+        [:project_root, :mix_config, :runtime, :hering, :lock, :compile_config]
+
+    if unknown != [] do
+      raise ArgumentError, "unknown build_identity options: #{inspect(unknown)}"
+    end
+
+    project_root =
+      case Keyword.get(opts, :project_root, File.cwd!()) do
+        root when is_binary(root) and root != "" -> Path.expand(root)
+        other -> raise ArgumentError, "invalid build project_root: #{inspect(other)}"
+      end
+
+    mix_config =
+      Keyword.get(opts, :mix_config) || current_project_mix_config(project_root)
+
+    runtime = Keyword.get(opts, :runtime) || runtime_build_context()
+    hering = Keyword.get(opts, :hering) || hering_build_context()
+    lock = Keyword.get(opts, :lock) || lock_build_context(project_root, mix_config)
+
+    compile_config =
+      Keyword.get(opts, :compile_config) || compile_config_build_context(mix_config)
+
+    context =
+      normalize_build_context!(%{
+        "runtime" => runtime,
+        "hering" => hering,
+        "lock" => lock,
+        "compile_config" => compile_config
+      })
+
+    %{
+      "schema_version" => 1,
+      "fingerprint" => sha256_canonical(context),
+      "context" => context
+    }
+  end
+
+  @doc """
+  Attaches normalized optional build metadata to a canonical report without
+  changing source provenance or snapshot identity.
+  """
+  @spec put_build(report(), map()) :: report()
+  def put_build(report, build) when is_map(report) and is_map(build) do
+    report = validate!(report) |> Map.delete("build")
+    Map.put(report, "build", normalize_build_identity!(build))
+  end
+
+  @doc false
+  @spec normalize_build_identity!(map()) :: map()
+  def normalize_build_identity!(build) when is_map(build) do
+    build = stringify_keys(build)
+    require_exact_keys!(build, @build_keys, "build")
+
+    unless build["schema_version"] == 1 do
+      raise ArgumentError,
+            "invalid build schema_version: expected integer 1, got: #{inspect(build["schema_version"])}"
+    end
+
+    context = normalize_build_context!(build["context"])
+
+    unless is_binary(build["fingerprint"]) and Regex.match?(@hex64, build["fingerprint"]) do
+      raise ArgumentError, "invalid build fingerprint: expected 64 lowercase hex characters"
+    end
+
+    expected = sha256_canonical(context)
+
+    unless build["fingerprint"] == expected do
+      raise ArgumentError, "build fingerprint does not match canonical build context"
+    end
+
+    %{"schema_version" => 1, "fingerprint" => expected, "context" => context}
+  end
+
+  def normalize_build_identity!(other) do
+    raise ArgumentError, "invalid build metadata: expected a map, got: #{inspect(other)}"
   end
 
   @doc """
@@ -168,6 +300,7 @@ defmodule Hering.Report do
     canonical = build(files, sites, unsupported, excluded, completeness)
     validate_summary!(summary, canonical["summary"])
     canonical = maybe_attach_provenance(report, canonical)
+    canonical = maybe_attach_build(report, canonical)
 
     if Map.has_key?(report, "result") do
       Map.put(canonical, "result", report["result"])
@@ -227,7 +360,7 @@ defmodule Hering.Report do
       raise ArgumentError, "Report.finalize options must be a keyword list"
     end
 
-    unknown = Keyword.keys(opts) -- [:provenance, :result, :active_writers]
+    unknown = Keyword.keys(opts) -- [:provenance, :result, :active_writers, :build]
 
     if unknown != [] do
       raise ArgumentError, "unknown Report.finalize options: #{inspect(unknown)}"
@@ -251,6 +384,12 @@ defmodule Hering.Report do
     report =
       case Keyword.fetch(opts, :provenance) do
         {:ok, scope} -> put_provenance(report, scope)
+        :error -> report
+      end
+
+    report =
+      case Keyword.fetch(opts, :build) do
+        {:ok, build} -> put_build(report, build)
         :error -> report
       end
 
@@ -703,6 +842,99 @@ defmodule Hering.Report do
 
   def verify_snapshot(_report, _expected), do: {:error, {:invalid_snapshot, :not_a_string}}
 
+  @doc """
+  Verifies optional build metadata against an expected build identity.
+
+  Build verification is separate from source/snapshot freshness. Missing
+  legacy build metadata returns `{:error, :missing_build_identity}`;
+  unavailable required fields or untracked path dependencies return
+  `{:error, {:build_unavailable, field, reason}}`; the first deterministic
+  field mismatch returns `{:error, {:build_mismatch, field}}`.
+  """
+  @spec verify_build(report(), map()) :: :ok | {:error, term()}
+  def verify_build(report, expected) when is_map(report) and is_map(expected) do
+    with {:ok, report} <- validated_build_report(report),
+         {:ok, expected} <- normalized_expected_build(expected) do
+      case Map.fetch(report, "build") do
+        :error ->
+          {:error, :missing_build_identity}
+
+        {:ok, actual} ->
+          compare_build_identities(actual, expected)
+      end
+    end
+  end
+
+  def verify_build(_report, _expected), do: {:error, {:invalid_build_identity, :not_a_map}}
+
+  defp validated_build_report(report) do
+    {:ok, validate!(report)}
+  rescue
+    exception in ArgumentError -> {:error, {:invalid_report, Exception.message(exception)}}
+  end
+
+  defp normalized_expected_build(expected) do
+    {:ok, normalize_build_identity!(expected)}
+  rescue
+    exception in ArgumentError ->
+      {:error, {:invalid_build_identity, Exception.message(exception)}}
+  end
+
+  defp compare_build_identities(actual, expected) do
+    fields = @build_context_keys
+
+    unavailable =
+      Enum.find_value(fields, fn field ->
+        actual_group = actual["context"][field]
+        expected_group = expected["context"][field]
+
+        cond do
+          unavailable_group?(actual_group) ->
+            {field, actual_group["reason"]}
+
+          unavailable_group?(expected_group) ->
+            {field, expected_group["reason"]}
+
+          field == "lock" and untracked_path_dependencies?(actual_group) ->
+            {field, "path_dependencies_untracked"}
+
+          field == "lock" and untracked_path_dependencies?(expected_group) ->
+            {field, "path_dependencies_untracked"}
+
+          true ->
+            nil
+        end
+      end)
+
+    case unavailable do
+      {field, reason} ->
+        {:error, {:build_unavailable, field, reason}}
+
+      nil ->
+        mismatch =
+          Enum.find(fields, fn field ->
+            actual["context"][field] != expected["context"][field]
+          end)
+
+        cond do
+          mismatch != nil ->
+            {:error, {:build_mismatch, mismatch}}
+
+          actual["fingerprint"] != expected["fingerprint"] ->
+            {:error, {:build_mismatch, "fingerprint"}}
+
+          true ->
+            :ok
+        end
+    end
+  end
+
+  defp unavailable_group?(%{"status" => "unavailable"}), do: true
+  defp unavailable_group?(_group), do: false
+
+  defp untracked_path_dependencies?(%{"path_dependencies_untracked" => true}), do: true
+  defp untracked_path_dependencies?(_group), do: false
+
   defp verified_report(report) do
     try do
       report = validate!(report)
@@ -910,6 +1142,13 @@ defmodule Hering.Report do
     end
   end
 
+  defp maybe_attach_build(report, canonical) do
+    case Map.fetch(report, "build") do
+      {:ok, build} -> Map.put(canonical, "build", normalize_build_identity!(build))
+      :error -> canonical
+    end
+  end
+
   defp build_provenance(files, scope, opts) do
     files = normalize_files(files) |> Enum.sort_by(& &1["path"])
     instrumentation = Keyword.get(opts, :instrumentation, instrumentation_identity())
@@ -1065,6 +1304,561 @@ defmodule Hering.Report do
   defp normalize_scope!(other) do
     raise ArgumentError, "invalid provenance scope: expected a map, got: #{inspect(other)}"
   end
+
+  # --- Build identity capture/normalization --------------------------------
+
+  defp normalize_build_context!(context) when is_map(context) do
+    context = stringify_keys(context)
+    require_exact_keys!(context, @build_context_keys, "build context")
+
+    %{
+      "runtime" => normalize_runtime_build!(context["runtime"]),
+      "hering" => normalize_hering_build!(context["hering"]),
+      "lock" => normalize_lock_build!(context["lock"]),
+      "compile_config" => normalize_compile_build!(context["compile_config"])
+    }
+  end
+
+  defp normalize_build_context!(other) do
+    raise ArgumentError, "invalid build context: expected a map, got: #{inspect(other)}"
+  end
+
+  defp normalize_runtime_build!(group) when is_map(group) do
+    group = stringify_keys(group)
+
+    case group["status"] do
+      "unavailable" ->
+        normalize_unavailable_build!(group, "runtime build")
+
+      "available" ->
+        require_exact_keys!(
+          group,
+          ~w(status elixir otp erts mix architecture),
+          "runtime build"
+        )
+
+        for key <- ~w(elixir otp erts mix architecture) do
+          unless is_binary(group[key]) and group[key] != "" do
+            raise ArgumentError, "invalid runtime build #{key}: expected non-empty string"
+          end
+        end
+
+        group
+
+      other ->
+        raise ArgumentError, "invalid runtime build status: #{inspect(other)}"
+    end
+  end
+
+  defp normalize_runtime_build!(other) do
+    raise ArgumentError, "invalid runtime build: expected a map, got: #{inspect(other)}"
+  end
+
+  defp normalize_hering_build!(group) when is_map(group) do
+    group = stringify_keys(group)
+
+    case group["status"] do
+      "unavailable" ->
+        normalize_unavailable_build!(group, "hering build")
+
+      "available" ->
+        require_exact_keys!(group, ~w(status name version code_sha256), "hering build")
+
+        unless is_binary(group["name"]) and group["name"] != "" and
+                 is_binary(group["version"]) and group["version"] != "" do
+          raise ArgumentError, "invalid hering build name/version"
+        end
+
+        unless is_binary(group["code_sha256"]) and Regex.match?(@hex64, group["code_sha256"]) do
+          raise ArgumentError, "invalid hering build code_sha256"
+        end
+
+        group
+
+      other ->
+        raise ArgumentError, "invalid hering build status: #{inspect(other)}"
+    end
+  end
+
+  defp normalize_hering_build!(other) do
+    raise ArgumentError, "invalid hering build: expected a map, got: #{inspect(other)}"
+  end
+
+  defp normalize_lock_build!(group) when is_map(group) do
+    group = stringify_keys(group)
+
+    case group["status"] do
+      "present" ->
+        require_exact_keys!(group, ~w(status sha256 path_dependencies_untracked), "lock build")
+
+        unless is_binary(group["sha256"]) and Regex.match?(@hex64, group["sha256"]) and
+                 is_boolean(group["path_dependencies_untracked"]) do
+          raise ArgumentError, "invalid present lock build metadata"
+        end
+
+        group
+
+      "absent" ->
+        require_exact_keys!(group, ~w(status path_dependencies_untracked), "lock build")
+
+        unless is_boolean(group["path_dependencies_untracked"]) do
+          raise ArgumentError, "invalid absent lock build metadata"
+        end
+
+        group
+
+      "unavailable" ->
+        normalize_unavailable_build!(group, "lock build")
+
+      other ->
+        raise ArgumentError, "invalid lock build status: #{inspect(other)}"
+    end
+  end
+
+  defp normalize_lock_build!(other) do
+    raise ArgumentError, "invalid lock build: expected a map, got: #{inspect(other)}"
+  end
+
+  defp normalize_compile_build!(group) when is_map(group) do
+    group = stringify_keys(group)
+
+    case group["status"] do
+      "unavailable" ->
+        normalize_unavailable_build!(group, "compile_config build")
+
+      "available" ->
+        require_exact_keys!(
+          group,
+          ~w(status sanitizer_version sha256),
+          "compile_config build"
+        )
+
+        unless group["sanitizer_version"] == 1 and is_binary(group["sha256"]) and
+                 Regex.match?(@hex64, group["sha256"]) do
+          raise ArgumentError, "invalid available compile_config build metadata"
+        end
+
+        group
+
+      other ->
+        raise ArgumentError, "invalid compile_config build status: #{inspect(other)}"
+    end
+  end
+
+  defp normalize_compile_build!(other) do
+    raise ArgumentError, "invalid compile_config build: expected a map, got: #{inspect(other)}"
+  end
+
+  defp normalize_unavailable_build!(group, label) do
+    require_exact_keys!(group, ~w(status reason), label)
+
+    unless group["status"] == "unavailable" and is_binary(group["reason"]) and
+             group["reason"] != "" do
+      raise ArgumentError, "invalid #{label} unavailable metadata"
+    end
+
+    group
+  end
+
+  defp runtime_build_context do
+    %{
+      "status" => "available",
+      "elixir" => System.version(),
+      "otp" => to_string(System.otp_release()),
+      "erts" => to_string(:erlang.system_info(:version)),
+      "mix" => mix_build_version(),
+      "architecture" => to_string(:erlang.system_info(:system_architecture))
+    }
+  end
+
+  defp current_project_mix_config(root) do
+    try do
+      case Mix.Project.project_file() do
+        path when is_binary(path) ->
+          if path |> Path.expand() |> Path.dirname() == root do
+            Mix.Project.config()
+          else
+            nil
+          end
+
+        _other ->
+          nil
+      end
+    rescue
+      _exception -> nil
+    catch
+      _kind, _reason -> nil
+    end
+  end
+
+  defp mix_build_version do
+    case Application.spec(:mix, :vsn) do
+      nil -> "unavailable"
+      vsn when is_list(vsn) -> List.to_string(vsn)
+      vsn when is_binary(vsn) -> vsn
+      other -> to_string(other)
+    end
+  rescue
+    _exception -> "unavailable"
+  catch
+    _kind, _reason -> "unavailable"
+  end
+
+  defp hering_build_context do
+    version =
+      case Application.spec(:hering, :vsn) do
+        nil -> nil
+        vsn when is_list(vsn) -> List.to_string(vsn)
+        vsn when is_binary(vsn) -> vsn
+        other -> to_string(other)
+      end
+
+    if is_binary(version) and version != "" do
+      %{
+        "status" => "available",
+        "name" => "hering",
+        "version" => version,
+        "code_sha256" => @hering_code_digest
+      }
+    else
+      %{"status" => "unavailable", "reason" => "version_unavailable"}
+    end
+  end
+
+  defp compile_config_build_context(nil), do: unavailable_build_context("not_a_mix_project")
+
+  defp compile_config_build_context(config) when is_list(config) or is_map(config) do
+    config = if is_list(config), do: Map.new(config), else: config
+
+    with {:ok, compilers} <- normalize_build_compilers(config_value(config, :compilers)),
+         {:ok, elixirc_options} <-
+           normalize_build_elixirc_options(config_value(config, :elixirc_options)),
+         {:ok, erlc_options} <-
+           normalize_build_erlc_options(config_value(config, :erlc_options)),
+         {:ok, consolidate_protocols} <-
+           normalize_build_consolidate(config_value(config, :consolidate_protocols)) do
+      normalized = %{
+        "compilers" => compilers,
+        "elixirc_options" => elixirc_options,
+        "erlc_options" => erlc_options,
+        "consolidate_protocols" => consolidate_protocols
+      }
+
+      %{
+        "status" => "available",
+        "sanitizer_version" => 1,
+        "sha256" => sha256_canonical(normalized)
+      }
+    else
+      {:error, reason} -> unavailable_build_context(reason)
+    end
+  end
+
+  defp compile_config_build_context(_config), do: unavailable_build_context("invalid_mix_config")
+
+  defp unavailable_build_context(reason) do
+    %{"status" => "unavailable", "reason" => reason}
+  end
+
+  defp config_value(config, key) do
+    case Map.fetch(config, key) do
+      {:ok, value} -> value
+      :error -> Map.get(config, Atom.to_string(key))
+    end
+  end
+
+  defp normalize_build_compilers(nil), do: {:ok, @default_compilers}
+
+  defp normalize_build_compilers(compilers) when is_list(compilers) do
+    if Enum.all?(compilers, fn compiler ->
+         is_atom(compiler) or
+           (is_binary(compiler) and compiler != "" and not String.contains?(compiler, "/") and
+              not String.contains?(compiler, "\\"))
+       end) do
+      {:ok, Enum.map(compilers, &to_string/1)}
+    else
+      {:error, "unsupported_compile_options"}
+    end
+  end
+
+  defp normalize_build_compilers(_compilers), do: {:error, "unsupported_compile_options"}
+
+  defp normalize_build_elixirc_options(nil), do: {:ok, %{}}
+
+  defp normalize_build_elixirc_options(options) when is_map(options) do
+    normalize_build_elixirc_options(Map.to_list(options))
+  end
+
+  defp normalize_build_elixirc_options(options) when is_list(options) do
+    Enum.reduce_while(options, {:ok, %{}}, fn
+      {key, value}, {:ok, acc} when is_atom(key) or is_binary(key) ->
+        name = to_string(key)
+
+        if name in @compile_option_allowlist do
+          case normalize_compile_option_value(value) do
+            {:ok, normalized} -> {:cont, {:ok, Map.put(acc, name, normalized)}}
+            :error -> {:halt, {:error, "unsupported_compile_options"}}
+          end
+        else
+          {:halt, {:error, "unsupported_compile_options"}}
+        end
+
+      _other, _acc ->
+        {:halt, {:error, "unsupported_compile_options"}}
+    end)
+  end
+
+  defp normalize_build_elixirc_options(_options), do: {:error, "unsupported_compile_options"}
+
+  defp normalize_compile_option_value(value) when is_boolean(value), do: {:ok, value}
+
+  defp normalize_compile_option_value(value) when is_integer(value) or is_float(value),
+    do: {:ok, value}
+
+  defp normalize_compile_option_value(value) when is_atom(value) do
+    {:ok, %{"atom" => Atom.to_string(value)}}
+  end
+
+  defp normalize_compile_option_value(value) when is_list(value) do
+    if Enum.all?(value, &(is_atom(&1) or is_boolean(&1))) do
+      {:ok, %{"list" => Enum.map(value, &to_string/1)}}
+    else
+      :error
+    end
+  end
+
+  defp normalize_compile_option_value(_value), do: :error
+
+  defp normalize_build_erlc_options(nil), do: {:ok, []}
+  defp normalize_build_erlc_options([]), do: {:ok, []}
+
+  defp normalize_build_erlc_options(options) when is_list(options) do
+    if Enum.all?(options, &is_atom/1) do
+      {:ok, Enum.map(options, &to_string/1)}
+    else
+      {:error, "unsupported_compile_options"}
+    end
+  end
+
+  defp normalize_build_erlc_options(_options), do: {:error, "unsupported_compile_options"}
+
+  defp normalize_build_consolidate(nil), do: {:ok, %{"status" => "absent"}}
+
+  defp normalize_build_consolidate(value) when is_boolean(value) do
+    {:ok, %{"status" => "present", "value" => value}}
+  end
+
+  defp normalize_build_consolidate(_value), do: {:error, "unsupported_compile_options"}
+
+  defp lock_build_context(project_root, mix_config) do
+    path_untracked = path_dependencies_untracked?(mix_config)
+    lock_path = Path.join(project_root, "mix.lock")
+
+    case File.read(lock_path) do
+      {:ok, content} ->
+        lock_from_content(content, path_untracked)
+
+      {:error, :enoent} ->
+        %{"status" => "absent", "path_dependencies_untracked" => path_untracked}
+
+      {:error, _reason} ->
+        unavailable_build_context("read_failed")
+    end
+  end
+
+  defp lock_from_content(content, path_untracked) do
+    parsed =
+      try do
+        Code.string_to_quoted(content)
+      rescue
+        _exception -> {:error, :parse_failed}
+      catch
+        _kind, _reason -> {:error, :parse_failed}
+      end
+
+    with {:ok, ast} <- parsed,
+         {:ok, term} <- safe_ast_to_term(ast),
+         {:ok, projection, lock_path_deps?} <- project_lock_term(term) do
+      %{
+        "status" => "present",
+        "sha256" => sha256_canonical(%{"dependencies" => projection}),
+        "path_dependencies_untracked" => path_untracked or lock_path_deps?
+      }
+    else
+      {:error, :parse_failed} -> unavailable_build_context("parse_failed")
+      _other -> unavailable_build_context("unsupported_lock_format")
+    end
+  end
+
+  defp safe_ast_to_term(value) when is_atom(value) or is_number(value) or is_binary(value),
+    do: {:ok, value}
+
+  defp safe_ast_to_term({:{}, _meta, elements}) when is_list(elements) do
+    with {:ok, values} <- safe_ast_list(elements) do
+      {:ok, List.to_tuple(values)}
+    end
+  end
+
+  defp safe_ast_to_term({:%{}, _meta, pairs}) when is_list(pairs) do
+    Enum.reduce_while(pairs, {:ok, %{}}, fn
+      {key_ast, value_ast}, {:ok, acc} ->
+        with {:ok, key} <- safe_ast_to_term(key_ast),
+             {:ok, value} <- safe_ast_to_term(value_ast),
+             true <- is_binary(key) or (is_atom(key) and key not in [nil, true, false]) do
+          {:cont, {:ok, Map.put(acc, to_string(key), value)}}
+        else
+          _other -> {:halt, {:error, :unsupported}}
+        end
+
+      _other, _acc ->
+        {:halt, {:error, :unsupported}}
+    end)
+  end
+
+  defp safe_ast_to_term({left, right}) do
+    with {:ok, left_value} <- safe_ast_to_term(left),
+         {:ok, right_value} <- safe_ast_to_term(right) do
+      {:ok, {left_value, right_value}}
+    else
+      _other -> {:error, :unsupported}
+    end
+  end
+
+  defp safe_ast_to_term(list) when is_list(list) do
+    safe_ast_list(list)
+  end
+
+  defp safe_ast_to_term(_other), do: {:error, :unsupported}
+
+  defp safe_ast_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case safe_ast_to_term(item) do
+        {:ok, value} -> {:cont, {:ok, [value | acc]}}
+        {:error, _reason} -> {:halt, {:error, :unsupported}}
+      end
+    end)
+    |> case do
+      {:ok, values} -> {:ok, Enum.reverse(values)}
+      {:error, _reason} -> {:error, :unsupported}
+    end
+  end
+
+  defp project_lock_term(term) when is_map(term) do
+    Enum.reduce_while(Map.to_list(term), {:ok, %{}, false}, fn {name, entry},
+                                                               {:ok, acc, path_deps?} ->
+      with {:ok, name} <- safe_lock_string(name),
+           {:ok, projected, entry_path_deps?} <- project_lock_entry(entry) do
+        {:cont, {:ok, Map.put(acc, name, projected), path_deps? or entry_path_deps?}}
+      else
+        _other -> {:halt, {:error, :unsupported}}
+      end
+    end)
+    |> case do
+      {:ok, projection, path_deps?} -> {:ok, projection, path_deps?}
+      {:error, _reason} -> {:error, :unsupported}
+    end
+  end
+
+  defp project_lock_term(_term), do: {:error, :unsupported}
+
+  defp project_lock_entry({:hex, name, version, checksum, managers, deps, repo, inner}) do
+    with {:ok, name} <- safe_lock_string(name),
+         {:ok, version} <- safe_lock_string(version),
+         {:ok, checksum} <- safe_lock_string(checksum),
+         {:ok, managers} <- safe_lock_list(managers),
+         {:ok, deps} <- safe_lock_list(deps),
+         {:ok, repo} <- safe_lock_string(repo),
+         {:ok, inner} <- safe_lock_string(inner) do
+      {:ok,
+       %{
+         "type" => "hex",
+         "name" => name,
+         "version" => version,
+         "checksum" => checksum,
+         "managers" => managers,
+         "deps" => deps,
+         "repo" => repo,
+         "inner_checksum" => inner
+       }, false}
+    else
+      _other -> {:error, :unsupported}
+    end
+  end
+
+  defp project_lock_entry({:git, url, sha, opts})
+       when is_binary(url) and is_binary(sha) and is_list(opts) do
+    submodules =
+      case Keyword.fetch(opts, :submodules) do
+        {:ok, value} when is_boolean(value) -> {:ok, %{"status" => "present", "value" => value}}
+        {:ok, _other} -> :error
+        :error -> {:ok, %{"status" => "absent"}}
+      end
+
+    case submodules do
+      {:ok, submodules} ->
+        # URL/options are deliberately excluded (they can carry credentials).
+        {:ok, %{"type" => "git", "commit" => sha, "submodules" => submodules}, false}
+
+      :error ->
+        {:error, :unsupported}
+    end
+  end
+
+  defp project_lock_entry({:path, path}) when is_binary(path) do
+    {:ok, %{"type" => "path", "content" => "untracked"}, true}
+  end
+
+  defp project_lock_entry({:path, path, _opts}) when is_binary(path) do
+    {:ok, %{"type" => "path", "content" => "untracked"}, true}
+  end
+
+  defp project_lock_entry(_entry), do: {:error, :unsupported}
+
+  defp safe_lock_list(list) when is_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case safe_lock_string(item) do
+        {:ok, value} -> {:cont, {:ok, [value | acc]}}
+        :error -> {:halt, {:error, :unsupported}}
+      end
+    end)
+    |> case do
+      {:ok, values} -> {:ok, Enum.reverse(values)}
+      {:error, _reason} -> {:error, :unsupported}
+    end
+  end
+
+  defp safe_lock_list(_list), do: {:error, :unsupported}
+
+  defp safe_lock_string(value) when is_binary(value) and value != "", do: {:ok, value}
+
+  defp safe_lock_string(value) when is_atom(value) and value not in [nil, true, false],
+    do: {:ok, Atom.to_string(value)}
+
+  defp safe_lock_string(_value), do: :error
+
+  defp path_dependencies_untracked?(nil), do: true
+
+  defp path_dependencies_untracked?(config) when is_list(config) or is_map(config) do
+    config = if is_list(config), do: Map.new(config), else: config
+
+    case config_value(config, :deps) do
+      nil -> false
+      deps when is_list(deps) -> Enum.any?(deps, &path_dependency_entry?/1)
+      _other -> true
+    end
+  end
+
+  defp path_dependencies_untracked?(_config), do: true
+
+  defp path_dependency_entry?({_name, opts}) when is_list(opts) do
+    Keyword.has_key?(opts, :path)
+  end
+
+  defp path_dependency_entry?({_name, opts}) when is_map(opts) do
+    Map.has_key?(opts, :path) or Map.has_key?(opts, "path")
+  end
+
+  defp path_dependency_entry?(_entry), do: true
 
   defp sha256_canonical(term) do
     term

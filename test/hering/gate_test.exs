@@ -6,6 +6,7 @@ defmodule Hering.GateTest do
   alias Hering.Export.Lcov
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
+  @build_source_file "lib/hering/site.ex"
   @metrics ~w(line statement function branch condition)
 
   defp report(metrics, unsupported \\ []) do
@@ -1061,6 +1062,183 @@ defmodule Hering.GateTest do
       assert usage_status == 1
       assert usage_output =~ "usage:"
     end
+  end
+
+  describe "build freshness gate" do
+    test "opt-in strict build freshness passes matching evidence and stays off by default" do
+      report = build_gate_report()
+      base_policy = build_gate_policy()
+
+      assert {:ok, default_result} = Gate.evaluate(report, base_policy)
+      assert default_result["passed"] == true
+
+      legacy = Map.delete(report, "build")
+      assert {:ok, legacy_result} = Gate.evaluate(legacy, base_policy)
+      assert legacy_result["passed"] == true
+
+      strict_policy = Map.put(base_policy, :require_build_freshness, true)
+      assert {:ok, result} = Gate.evaluate(report, strict_policy)
+      assert result["passed"] == true
+      assert result["provenance"]["verified"] == true
+    end
+
+    test "strict build freshness fails closed for missing, unavailable and mismatched evidence" do
+      base_policy = Map.put(build_gate_policy(), :require_build_freshness, true)
+      report = build_gate_report()
+
+      missing = Map.delete(report, "build")
+
+      assert {:error, missing_result} = Gate.evaluate(missing, base_policy)
+      assert missing_result["passed"] == false
+      assert missing_result["provenance"]["verified"] == false
+
+      assert Enum.any?(missing_result["failures"], fn failure ->
+               failure["metric"] == "provenance" and failure["reason"] == "build_missing"
+             end)
+
+      unavailable =
+        build_gate_report(
+          compile_config: %{"status" => "unavailable", "reason" => "not_a_mix_project"}
+        )
+
+      assert {:error, unavailable_result} = Gate.evaluate(unavailable, base_policy)
+
+      assert Enum.any?(unavailable_result["failures"], fn failure ->
+               failure["metric"] == "provenance" and failure["reason"] == "build_unavailable" and
+                 failure["detail"] =~ "compile_config"
+             end)
+
+      runtime_changed = build_gate_report(runtime_elixir: "0.0.0-test")
+      assert {:error, mismatch_result} = Gate.evaluate(runtime_changed, base_policy)
+
+      assert Enum.any?(mismatch_result["failures"], fn failure ->
+               failure["metric"] == "provenance" and failure["reason"] == "build_mismatch" and
+                 failure["detail"] =~ "runtime"
+             end)
+    end
+
+    test "strict build freshness requires source_root and boolean policy" do
+      report = build_gate_report()
+
+      assert_raise ArgumentError, ~r/require_build_freshness requires source_root/, fn ->
+        Gate.evaluate(report, %{thresholds: %{}, required: [], require_build_freshness: true})
+      end
+
+      assert_raise ArgumentError, ~r/invalid require_build_freshness/, fn ->
+        Gate.evaluate(
+          report,
+          Map.put(build_gate_policy(), :require_build_freshness, "yes")
+        )
+      end
+    end
+
+    test "cli strict build freshness passes matching report and rejects missing/usage" do
+      report = build_gate_report()
+      report_path = tmp_path("build_fresh_report.json")
+      :ok = Report.write(report, report_path)
+
+      flags = [
+        "--report",
+        report_path,
+        "--source-root",
+        File.cwd!(),
+        "--require-build-freshness",
+        "--min-line",
+        "0",
+        "--min-statement",
+        "0",
+        "--min-function",
+        "0",
+        "--min-branch",
+        "0",
+        "--min-condition",
+        "0",
+        "--allow-zero",
+        "--no-strict-unsupported"
+      ]
+
+      {output, status} = mix_gate(flags)
+      assert status == 0, output
+      assert output =~ "Hering gate PASSED"
+
+      missing = Map.delete(report, "build")
+      missing_path = tmp_path("build_missing_report.json")
+      :ok = Report.write(missing, missing_path)
+
+      missing_flags =
+        Enum.map(flags, fn
+          ^report_path -> missing_path
+          other -> other
+        end)
+
+      {missing_output, missing_status} = mix_gate(missing_flags)
+      assert missing_status == 3, missing_output
+      assert missing_output =~ "Hering gate FAILED"
+      assert missing_output =~ "build_missing"
+
+      {usage_output, usage_status} =
+        mix_gate([
+          "--report",
+          report_path,
+          "--snapshot",
+          Report.snapshot_identity(report),
+          "--require-build-freshness"
+        ])
+
+      assert usage_status == 1
+      assert usage_output =~ "usage:"
+    end
+  end
+
+  defp build_gate_policy do
+    %{
+      thresholds: %{},
+      required: [],
+      strict_unsupported: false,
+      allow_zero_denominator: false,
+      source_root: File.cwd!()
+    }
+  end
+
+  defp build_gate_report(opts \\ []) do
+    source = File.read!(Path.join(File.cwd!(), @build_source_file))
+    config = Mix.Project.config()
+
+    base_build =
+      Report.build_identity(project_root: File.cwd!(), mix_config: config)
+
+    build =
+      case Keyword.get(opts, :compile_config) do
+        nil ->
+          runtime =
+            case Keyword.get(opts, :runtime_elixir) do
+              nil -> nil
+              value -> Map.put(base_build["context"]["runtime"], "elixir", value)
+            end
+
+          Report.build_identity(
+            project_root: File.cwd!(),
+            mix_config: config,
+            runtime: runtime
+          )
+
+        compile_config ->
+          Report.build_identity(
+            project_root: File.cwd!(),
+            mix_config: config,
+            compile_config: compile_config
+          )
+      end
+
+    Report.build(
+      [Report.file(@build_source_file, source)],
+      [],
+      [],
+      [],
+      Map.new(~w(line statement function branch condition), &{&1, "complete"})
+    )
+    |> Report.put_provenance(%{"mode" => "files", "files" => [@build_source_file]})
+    |> Report.put_build(build)
   end
 
   defp fresh_fixture(mode) do
