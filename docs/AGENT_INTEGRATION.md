@@ -354,6 +354,15 @@ cannot be disproved by validating JSON alone.
    they do not provide VM-level isolation for concurrent same-module runs and
    are not equivalent to standalone worker mode.
 
+   In-process adapter freshness: `MixAdapter.start/2` and
+   `instrument_project/1` invalidate the selected final report
+   (`Keyword.get(opts, :output, "cover") <> "/hering.json"`) before
+   instrumentation. An adapter-entry failure or failed finalization therefore
+   cannot leave a previous report at that destination; reports at other
+   destinations are untouched, and an unremovable stale path fails visibly
+   (`stale_report_removal_failed`). This boundary does not claim the adapter
+   controls Mix compilation failures that happen before adapter entry.
+
    Runtime finalization: `Hering.Runtime.close/1` is the authoritative one-time
    finalization operation; `snapshot/1` is diagnostic only. `Session.finish/2`
    (`{:error, {:finalization_failed, reason}}`) and
