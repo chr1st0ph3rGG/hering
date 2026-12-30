@@ -390,21 +390,14 @@ defmodule Hering.Instrumentation.Context do
 
   defp scan({:defimpl, _meta, [proto_ast, opts, body]} = node, parent, acc) do
     protocol = ModulePath.definition(parent, proto_ast)
-
-    impl_names =
-      opts
-      |> ModulePath.impl_types()
-      |> Enum.map(fn type -> ModulePath.definition(parent, type) end)
+    impl_modules = ModulePath.impl_modules(parent, proto_ast, opts)
 
     acc =
-      Enum.reduce(impl_names, acc, fn
-        name, acc when is_atom(name) and not is_nil(name) -> Map.put_new(acc, name, empty_info())
-        _, acc -> acc
+      Enum.reduce(impl_modules, acc, fn name, acc ->
+        Map.put_new(acc, name, empty_info())
       end)
 
-    impl_parent =
-      Enum.find(impl_names, fn name -> is_atom(name) and not is_nil(name) end) ||
-        parent || protocol
+    impl_parent = List.first(impl_modules) || parent || protocol
 
     {_body, acc} = scan(body, impl_parent, acc)
     {node, acc}
