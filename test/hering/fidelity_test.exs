@@ -46,7 +46,7 @@ end
 defmodule Hering.FidelityTest do
   use ExUnit.Case, async: false
 
-  alias Hering.{Runtime, Session}
+  alias Hering.{Instrumenter, Runtime, Session}
 
   @guards_source """
   defmodule HeringFidelity.Guards do
@@ -621,6 +621,148 @@ defmodule Hering.FidelityTest do
         )
 
       assert Enum.all?(report["sites"], &(not (&1["kind"] == "branch" and &1["line"] == 2)))
+    end
+
+    test "qualified module-level Kernel decisions do not invent runtime sites" do
+      source = """
+      defmodule HeringCtxFixtures.QualifiedModuleLevel do
+        Kernel.if true do
+          def selected, do: :compiled_selected
+        else
+          def selected, do: :compiled_other
+        end
+
+        Kernel.and(true, false)
+
+        def compile_boolean, do: :compiled_boolean
+
+        def runtime(flag), do: Kernel.if(flag, do: :runtime_yes, else: :runtime_no)
+      end
+      """
+
+      file = "test/fixtures/ctx_qualified_module_level.ex"
+
+      assert {:ok, inventory} = Instrumenter.inventory(source, file)
+
+      compile_time_lines = [2, 8]
+
+      assert Enum.filter(
+               inventory["sites"],
+               &(&1["kind"] in ["branch", "condition"] and &1["line"] in compile_time_lines)
+             ) == []
+
+      assert Enum.sort(
+               Enum.map(
+                 Enum.filter(
+                   inventory["unsupported"],
+                   &(&1["kind"] in ["branch", "condition"] and &1["line"] in compile_time_lines)
+                 ),
+                 &{&1["line"], &1["kind"]}
+               )
+             ) == [{2, "branch"}, {2, "condition"}, {8, "branch"}, {8, "condition"}]
+
+      assert Enum.filter(
+               inventory["unsupported"],
+               &(&1["line"] in compile_time_lines and &1["kind"] in ["branch", "condition"])
+             )
+             |> Enum.all?(&(&1["reason"] =~ "compile-time/module-level"))
+
+      assert inventory["completeness"]["branch"] == "incomplete"
+      assert inventory["completeness"]["condition"] == "incomplete"
+
+      run = fn mod ->
+        {mod.selected(), mod.compile_boolean(), mod.runtime(true)}
+      end
+
+      assert {{:ok, {:compiled_selected, :compiled_boolean, :runtime_yes}}, []} =
+               baseline(source, HeringCtxFixtures.QualifiedModuleLevel, run)
+
+      report = assert_same(source, file, HeringCtxFixtures.QualifiedModuleLevel, run)
+
+      assert Enum.filter(
+               report["sites"],
+               &(&1["kind"] in ["branch", "condition"] and &1["line"] in compile_time_lines)
+             ) == []
+
+      assert line_hits(report, "branch", 12, "then") == 1
+      assert line_hits(report, "branch", 12, "else") == 0
+      assert line_hits(report, "condition", 12, "true") == 1
+      assert line_hits(report, "condition", 12, "false") == 0
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, file, strict: true)
+
+      assert Enum.sort(
+               Enum.map(
+                 Enum.filter(
+                   entries,
+                   &(&1["kind"] in ["branch", "condition"] and &1["line"] in compile_time_lines)
+                 ),
+                 &{&1["line"], &1["kind"]}
+               )
+             ) == [{2, "branch"}, {2, "condition"}, {8, "branch"}, {8, "condition"}]
+    end
+
+    test "qualified runtime Kernel decisions keep branch and condition inventory and parity" do
+      source = """
+      defmodule HeringCtxFixtures.QualifiedRuntime do
+        def direct(flag), do: Kernel.if(flag, do: :direct_yes, else: :direct_no)
+        def piped(flag), do: flag |> Kernel.if(do: :piped_yes, else: :piped_no)
+        def strict_and(a, b), do: _ = Kernel.and(a, b)
+        def strict_or(a, b), do: _ = Kernel.or(a, b)
+      end
+      """
+
+      file = "test/fixtures/ctx_qualified_runtime.ex"
+      assert {:ok, inventory} = Instrumenter.inventory(source, file)
+      assert inventory["unsupported"] == []
+      assert inventory["completeness"]["branch"] == "complete"
+      assert inventory["completeness"]["condition"] == "complete"
+
+      branch_sites_by_line =
+        inventory["sites"]
+        |> Enum.filter(&(&1["kind"] == "branch"))
+        |> Enum.group_by(& &1["line"], & &1["id"])
+
+      for line <- [2, 3] do
+        assert length(Map.fetch!(branch_sites_by_line, line)) == 2
+      end
+
+      run = fn mod ->
+        {
+          mod.direct(true),
+          mod.direct(false),
+          mod.piped(true),
+          mod.piped(false),
+          mod.strict_and(true, false),
+          mod.strict_and(false, true),
+          mod.strict_or(true, false),
+          mod.strict_or(false, true)
+        }
+      end
+
+      assert {{:ok, {:direct_yes, :direct_no, :piped_yes, :piped_no, false, false, true, true}},
+              []} =
+               baseline(source, HeringCtxFixtures.QualifiedRuntime, run)
+
+      report = assert_same(source, file, HeringCtxFixtures.QualifiedRuntime, run)
+
+      assert line_hits(report, "branch", 2, "then") == 1
+      assert line_hits(report, "branch", 2, "else") == 1
+      assert line_hits(report, "condition", 2, "true") == 1
+      assert line_hits(report, "condition", 2, "false") == 1
+      assert line_hits(report, "branch", 3, "then") == 1
+      assert line_hits(report, "branch", 3, "else") == 1
+      assert line_hits(report, "condition", 3, "true") == 1
+      assert line_hits(report, "condition", 3, "false") == 1
+      assert line_hits(report, "branch", 4, "evaluated") == 1
+      assert line_hits(report, "branch", 4, "skipped") == 1
+      assert line_hits(report, "condition", 4, "true") == 1
+      assert line_hits(report, "condition", 4, "false") == 2
+      assert line_hits(report, "branch", 5, "evaluated") == 1
+      assert line_hits(report, "branch", 5, "skipped") == 1
+      assert line_hits(report, "condition", 5, "true") == 2
+      assert line_hits(report, "condition", 5, "false") == 1
     end
 
     test "compile-time quoted attribute and clean runtime unquote keep parity" do

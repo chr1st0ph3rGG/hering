@@ -987,6 +987,10 @@ defmodule Hering.Instrumenter do
          state
        ) do
     cond do
+      not Context.runtime?(state.context) and classification == :kernel_macro and
+          name in [:if, :unless, :and, :or, :&&, :||] ->
+        walk_compile_time_decision(node, state, Atom.to_string(name))
+
       classification == :opaque_scope ->
         mark_opaque_call(node, meta, state)
 
