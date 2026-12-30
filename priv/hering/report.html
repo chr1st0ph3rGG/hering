@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Hering · Coverage report</title>
+<style>
+:root{color-scheme:light;--bg:#f4f3ef;--surface:#fff;--ink:#172821;--muted:#607169;--border:#dfe4dc;--accent:#247c63;--accent-bg:#e0f3e8;--miss:#b43b46;--miss-bg:#fbe8e9;--warn:#946018;--warn-bg:#fff0d6;--neutral:#6b7280;--neutral-bg:#eef0f2;--nav:#142b25;--nav-ink:#eff8f2;--radius:14px;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button:hover{border-color:var(--accent)}[hidden]{display:none!important}.topbar{background:var(--nav);color:var(--nav-ink);padding:24px max(24px,calc((100vw - 1440px)/2));display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;gap:13px;font-size:23px;font-weight:750;letter-spacing:-.7px}.brandmark{width:37px;height:37px;display:grid;place-items:center;background:#d9ee7a;color:#142b25;border-radius:10px;font-size:24px;font-weight:900;letter-spacing:-1px}.brand small{display:block;color:#a8c1b6;font-size:11px;letter-spacing:.8px;font-weight:600;text-transform:uppercase}.topmeta{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font-size:12px;color:#b8cec3}.topmeta code{font:12px var(--mono);color:#e2efd9}.page{max-width:1488px;margin:auto;padding:30px 24px 48px}.intro{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:20px}.intro h1{font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-1.35px;margin:0 0 7px}.intro p{margin:0;color:var(--muted);font-size:14px}.pill{display:inline-flex;align-items:center;gap:6px;border-radius:7px;padding:4px 8px;font-size:11px;line-height:1.3;font-weight:700;white-space:nowrap}.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.good{color:var(--accent);background:var(--accent-bg)}.bad{color:var(--miss);background:var(--miss-bg)}.warn{color:var(--warn);background:var(--warn-bg)}.neutral{color:var(--neutral);background:var(--neutral-bg)}.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.metric{appearance:none;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;min-width:0;box-shadow:0 1px 2px #17282108}.metric[aria-pressed=true]{border:2px solid var(--accent);padding:15px;box-shadow:0 0 0 3px var(--accent-bg)}.metric-label{font-size:13px;font-weight:650;color:var(--muted)}.metric-value{font-size:clamp(25px,3vw,36px);line-height:1.3;font-weight:760;letter-spacing:-1.5px;font-variant-numeric:tabular-nums;margin:5px 0}.metric-count{font:12px var(--mono);color:var(--muted);margin:7px 0 10px}.track{height:5px;border-radius:5px;overflow:hidden;background:var(--neutral-bg)}.fill{height:100%;background:var(--accent);border-radius:5px}.metric[data-state=incomplete] .fill,.metric[data-state=unknown] .fill{background:#c59a53}.notice{display:flex;align-items:center;gap:11px;background:var(--surface);border:1px solid var(--border);border-radius:10px;margin:14px 0 26px;padding:11px 14px;color:var(--muted);font-size:13px;flex-wrap:wrap}.notice strong{color:var(--ink)}.notice .push{margin-left:auto}.workspace{display:grid;grid-template-columns:285px minmax(0,1fr);gap:14px;align-items:start}.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);min-width:0;overflow:hidden}.panel-heading{padding:16px 16px 14px;border-bottom:1px solid var(--border)}.panel-heading h2{margin:0;font-size:16px;letter-spacing:-.3px}.panel-heading p{margin:3px 0 0;font-size:12px;color:var(--muted)}.search{display:flex;gap:8px;margin-top:12px}.search input{width:100%;min-width:0;border:1px solid var(--border);background:var(--bg);border-radius:8px;padding:9px 11px;font-size:13px}.files{max-height:650px;overflow:auto;padding:5px}.file{width:100%;border:1px solid transparent;text-align:left;background:transparent;padding:10px 11px;border-radius:8px;display:block}.file[aria-current=true]{border-color:var(--accent);background:var(--accent-bg)}.file-name{font:12px var(--mono);overflow-wrap:anywhere;display:block;font-weight:600}.file-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);margin-top:5px}.file-sub .small-miss{color:var(--miss);font-weight:650}.file-sub .small-gap{color:var(--warn);font-weight:650}.file .track{height:3px;margin-top:7px}.empty{padding:22px;color:var(--muted);font-size:13px}.file-heading{padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border)}.file-heading h2{font:600 16px var(--mono);margin:0;overflow-wrap:anywhere}.file-heading small{font-size:11px;color:var(--muted)}.toolbar{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}.toolbar label{font-size:12px;color:var(--muted);font-weight:600}.toolbar select{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:6px 9px;font-size:12px}.filters{display:flex;gap:4px;flex-wrap:wrap}.filter{border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:6px 9px;font-size:12px;font-weight:600}.filter[aria-pressed=true]{background:var(--nav);color:var(--nav-ink);border-color:var(--nav)}.source-layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;min-height:450px}.source{overflow:auto;max-height:650px;background:var(--surface);padding:8px 0 12px}.line{width:100%;display:grid;grid-template-columns:44px 12px minmax(max-content,1fr);border:0;border-left:3px solid transparent;align-items:start;text-align:left;background:transparent;padding:3px 12px 3px 0;min-height:25px;font:12px/1.65 var(--mono);white-space:pre;position:relative}.line:hover,.line[aria-selected=true]{outline:1px solid var(--border);background:var(--bg)}.line[data-state=covered]{border-left-color:var(--accent);background:var(--accent-bg)}.line[data-state=uncovered]{border-left-color:var(--miss);background:var(--miss-bg)}.line[data-state=partial]{border-left-color:var(--warn);background:var(--warn-bg)}.line[data-state=gap]{border-left-color:var(--warn)}.line[data-state=excluded]{border-left-color:var(--neutral)}.line[aria-selected=true]{box-shadow:inset 0 0 0 2px var(--accent)}.ln{color:var(--muted);text-align:right;padding-right:10px;user-select:none}.mark{font-size:10px;line-height:20px;color:var(--muted)}.line-text{white-space:pre;display:block;min-width:0;padding-left:4px}.inspector{border-left:1px solid var(--border);padding:14px;overflow:auto;max-height:650px;background:var(--bg)}.inspector h3{margin:0;font-size:13px;font-weight:750}.inspector .hint{font-size:12px;margin:5px 0 13px;color:var(--muted)}.evidence{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:10px;margin:8px 0;overflow-wrap:anywhere}.evidence .head{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}.evidence .kind{font-weight:700;font-size:12px}.evidence .loc,.evidence .id{color:var(--muted);font:10px/1.5 var(--mono);margin-top:5px;overflow-wrap:anywhere}.evidence .outcome{font-size:13px;margin:6px 0;color:var(--ink)}.evidence .reason{font-size:12px;color:var(--warn);margin:6px 0 0}.legend{display:flex;gap:12px;flex-wrap:wrap;padding:12px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--border)}.legend span{display:inline-flex;align-items:center;gap:5px}.dot{width:9px;height:9px;border-radius:2px;background:var(--neutral-bg);border:1px solid var(--border)}.dot.hit{background:var(--accent)}.dot.miss{background:var(--miss)}.dot.partial{background:var(--warn)}.dot.gap{border:2px solid var(--warn)}.page-footer{font-size:11px;color:var(--muted);margin-top:16px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}.error{margin:24px;padding:20px;border-radius:12px;background:var(--miss-bg);color:var(--miss)}
+@media(prefers-color-scheme:dark){:root{--bg:#17211f;--surface:#202f2b;--ink:#e7f0e9;--muted:#a2b3aa;--border:#374840;--accent:#87d5ba;--accent-bg:#21483b;--miss:#ff9ea5;--miss-bg:#4a2d32;--warn:#f2c277;--warn-bg:#473926;--neutral:#a9b5b3;--neutral-bg:#30413a;--nav:#101e1a}}
+@media(max-width:1100px){.source-layout{grid-template-columns:minmax(0,1fr)}.inspector{border-left:0;border-top:1px solid var(--border);max-height:290px}.source{max-height:480px}.workspace{grid-template-columns:240px minmax(0,1fr)}}
+@media(max-width:780px){.page{padding:20px 12px}.topbar{padding:15px}.topmeta{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:last-child{grid-column:span 2}.workspace{grid-template-columns:1fr}.files{max-height:220px}.intro{align-items:flex-start;flex-direction:column}.notice .push{margin-left:0}.source{max-height:420px}.metric-value{font-size:26px}}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="brand"><div class="brandmark" aria-hidden="true">H</div><div>Hering<small>Source coverage</small></div></div><div class="topmeta"><span>Verified source snapshot</span><code id="snapshot"></code></div></header>
+<main class="page" id="app">
+<section class="intro"><div><h1>Coverage overview</h1><p id="subtitle"></p></div><span class="pill" id="overall"></span></section>
+<div class="metrics" id="metrics" aria-label="Coverage metrics"></div>
+<div class="notice" id="notice"></div>
+<section class="workspace">
+<aside class="panel"><div class="panel-heading"><h2>Source files</h2><p id="file-count"></p><div class="search"><input id="query" type="search" placeholder="Find a source file…" aria-label="Filter source files"></div></div><div class="files" id="files"></div></aside>
+<section class="panel" aria-label="Source and coverage evidence">
+<div class="file-heading"><div><h2 id="filename">Select a source file</h2><small id="filemeta"></small></div><span class="pill neutral" id="filemetric"></span></div>
+<div class="toolbar"><label for="metric">Metric</label><select id="metric"><option value="line">Line</option><option value="statement">Statement</option><option value="function">Function</option><option value="branch">Branch</option><option value="condition">Condition</option></select><div class="filters" id="filters" aria-label="Filter source lines"><button class="filter" data-filter="all" aria-pressed="true">All lines</button><button class="filter" data-filter="missed" aria-pressed="false">Missed</button><button class="filter" data-filter="gaps" aria-pressed="false">Unsupported / excluded</button></div></div>
+<div class="source-layout"><div id="source" class="source" aria-label="Source code"></div><aside class="inspector" id="inspector" aria-live="polite"></aside></div>
+<div class="legend"><span><i class="dot hit"></i>Covered sites</span><span><i class="dot miss"></i>Zero hits</span><span><i class="dot partial"></i>Mixed hits</span><span><i class="dot gap"></i>Unsupported</span><span><i class="dot"></i>No measured site / excluded</span></div>
+</section>
+</section>
+<footer class="page-footer"><span>Percentages refer only to supported inventory. Source positions are starts, not full expression spans.</span><span>Canonical JSON remains authoritative · Offline HTML</span></footer>
+</main>
+<script type="application/json" id="hering-data">__HERING_REPORT_DATA__</script>
+<script>
+"use strict";
+(() => {
+  const kinds = ["line", "statement", "function", "branch", "condition"];
+  const labels = {line:"Line",statement:"Statement",function:"Function",branch:"Branch",condition:"Condition"};
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, value) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (value !== undefined) node.textContent = String(value);
+    return node;
+  };
+  const pill = (text, tone) => el("span", "pill " + tone, text);
+  const isHit = site => String(site.hits) !== "0";
+  const ratio = (covered,total) => total ? covered/total*100 : null;
+  const percent = value => value === null ? "N/A" : Number(value).toFixed(1) + "%";
+  const stateTone = value => value === "complete" ? "good" : "warn";
+  const stateLabel = value => value === "complete" ? "Complete" : value === "incomplete" ? "Incomplete" : "Unknown";
+  function track(value) {
+    const wrapper = el("div", "track");
+    const fill = el("div", "fill");
+    fill.style.width = (value === null ? 0 : Math.max(0, Math.min(100,value))) + "%";
+    wrapper.append(fill);
+    return wrapper;
+  }
+  try {
+    const {report, sources} = JSON.parse($("hering-data").textContent);
+    // Every displayed per-file count comes from the same supported sites.
+    // Completeness is report-wide per metric, never inferred per file.
+    const indexed = new Map(report.files.map(file => {
+      const lines = sources[file.path].split(/\r?\n/);
+      if (lines.length > 1 && lines[lines.length-1] === "") lines.pop();
+      return [file.path, {path:file.path,lines,sites:[],unsupported:[],excluded:[],byLine:new Map()}];
+    }));
+    for (const [type,list] of [["sites",report.sites],["unsupported",report.unsupported],["excluded",report.excluded]]) {
+      for (const item of list) {
+        const file = indexed.get(item.file);
+        if (!file) throw new Error("Missing file for coverage location: " + item.file);
+        file[type].push(item);
+        if (!file.byLine.has(item.line)) file.byLine.set(item.line,{sites:[],unsupported:[],excluded:[]});
+        file.byLine.get(item.line)[type].push(item);
+      }
+    }
+    const fileList = Array.from(indexed.values());
+    let activeFile = fileList[0]?.path ?? null;
+    let metric = "line";
+    let filter = "all";
+    let selectedLine = null;
+    const metricCards = new Map();
+    const counts = (file, kind) => {
+      const sites = file.sites.filter(s => s.kind === kind);
+      const covered = sites.filter(isHit).length;
+      return {covered, total:sites.length, missed:sites.length-covered,
+        gaps:file.unsupported.filter(s=>s.kind===kind).length + file.excluded.filter(s=>s.kind===kind).length};
+    };
+    $("snapshot").textContent = report.provenance?.snapshot?.identity ?? "Unavailable";
+    $("subtitle").textContent = report.files.length + " source files · " + report.sites.length + " supported coverage sites";
+    const states = kinds.map(k=>report.completeness[k]);
+    const overall = states.includes("incomplete") ? "incomplete" : states.includes("unknown") ? "unknown" : "complete";
+    $("overall").className = "pill " + stateTone(overall);
+    $("overall").textContent = stateLabel(overall) + " evidence";
+    const note = $("notice");
+    note.append(pill(overall === "complete" ? "All metrics complete" : "Partial evidence",stateTone(overall)));
+    note.append(el("span","",overall === "complete" ? "Completeness is not a threshold gate result." : "Percentages describe supported sites only. Incomplete or unknown metrics cannot pass a strict gate."));
+    const gaps = el("span","push");
+    gaps.append(el("strong","",report.unsupported.length),document.createTextNode(" unsupported · "),el("strong","",report.excluded.length),document.createTextNode(" excluded"));
+    note.append(gaps);
+    for (const kind of kinds) {
+      const summary=report.summary[kind];
+      const state=report.completeness[kind];
+      const card=el("button","metric");
+      card.type="button";card.dataset.state=state;card.dataset.metric=kind;
+      card.setAttribute("aria-label",labels[kind] + " coverage: " + percent(summary.percent) + ", " + stateLabel(state));
+      card.append(el("div","metric-label",labels[kind]),el("div","metric-value",percent(summary.percent)),track(summary.percent),
+        el("div","metric-count",summary.covered+" / "+summary.total+" sites"),pill(stateLabel(state),stateTone(state)));
+      card.addEventListener("click",()=>selectMetric(kind));
+      metricCards.set(kind,card);$("metrics").append(card);
+    }
+    function selectMetric(kind) {
+      metric = kind; $("metric").value=kind; selectedLine=null;
+      for(const [k,card] of metricCards)card.setAttribute("aria-pressed",k===kind);
+      renderFiles();renderSource();
+    }
+    function renderFiles() {
+      const q=$("query").value.toLowerCase();
+      const items=fileList.filter(f=>f.path.toLowerCase().includes(q));
+      $("file-count").textContent=items.length+" of "+fileList.length+" files · "+labels[metric];
+      const list=$("files");list.replaceChildren();
+      for(const f of items) {
+        const c=counts(f,metric);
+        const b=el("button","file");b.type="button";b.setAttribute("aria-current",String(activeFile===f.path));
+        b.append(el("span","file-name",f.path));
+        const meta=el("span","file-sub");
+        meta.append(el("span","",c.covered+"/"+c.total+" · "+percent(ratio(c.covered,c.total))));
+        if(c.missed)meta.append(el("span","small-miss",c.missed+" missed"));
+        if(c.gaps)meta.append(el("span","small-gap",c.gaps+" gaps"));
+        b.append(meta,track(ratio(c.covered,c.total)));
+        b.addEventListener("click",()=>{activeFile=f.path;selectedLine=null;renderFiles();renderSource();});
+        list.append(b);
+      }
+      if(!items.length)list.append(el("p","empty","No matching source files."));
+    }
+    const emptyRow = () => ({sites:[],unsupported:[],excluded:[]});
+    function lineEvidence(file,line) {
+      const row=file.byLine.get(line) ?? emptyRow();
+      const sites=row.sites.filter(s=>s.kind===metric);
+      const unsupported=row.unsupported.filter(s=>s.kind===metric);
+      const excluded=row.excluded.filter(s=>s.kind===metric);
+      const covered=sites.filter(isHit).length;
+      const missed=sites.length-covered;
+      const state=missed && covered ? "partial" : missed ? "uncovered" :
+        unsupported.length ? "gap" : covered ? "covered" : excluded.length ? "excluded" : "none";
+      return {sites,unsupported,excluded,covered,missed,state};
+    }
+    const matches = e => filter==="all" || (filter==="missed" && e.missed>0) ||
+      (filter==="gaps" && (e.unsupported.length>0 || e.excluded.length>0));
+    function renderSource() {
+      const container=$("source");container.replaceChildren();
+      const file=indexed.get(activeFile);
+      if(!file) {
+        $("filename").textContent="No source files";$("filemeta").textContent="";$("filemetric").textContent="N/A";
+        container.append(el("p","empty","The report has no source files."));renderInspector(null);return;
+      }
+      $("filename").textContent=file.path;
+      const c=counts(file,metric);
+      $("filemeta").textContent=c.covered+" covered · "+c.missed+" missed · "+c.gaps+" gaps for "+labels[metric].toLowerCase();
+      $("filemetric").textContent=labels[metric]+" "+percent(ratio(c.covered,c.total));
+      const lines = Array.from({length:file.lines.length},(_,i)=>i+1);
+      const extra = Array.from(file.byLine.keys()).filter(n=>n>file.lines.length).sort((a,b)=>a-b);
+      lines.push(...extra);
+      const visible=lines.filter(n=>matches(lineEvidence(file,n)));
+      if(!visible.includes(selectedLine))selectedLine=visible.find(n=>lineEvidence(file,n).missed>0) ??
+        visible.find(n=>lineEvidence(file,n).unsupported.length>0) ?? visible[0] ?? null;
+      const fragment=document.createDocumentFragment();
+      for(const n of visible) {
+        const e=lineEvidence(file,n);
+        const row=el("button","line");row.type="button";row.dataset.state=e.state;row.dataset.line=String(n);
+        row.setAttribute("aria-selected",String(n===selectedLine));
+        row.setAttribute("aria-label","Line "+n+": "+e.covered+" covered, "+e.missed+" missed, "+(e.unsupported.length+e.excluded.length)+" gaps");
+        const mark=e.unsupported.length ? "!" : e.excluded.length ? "–" : e.missed ? "×" : e.covered ? "·" : " ";
+        row.append(el("span","ln",n),el("span","mark",mark),el("span","line-text",file.lines[n-1] ?? "[source location unavailable]"));
+        row.addEventListener("click",()=>{
+          selectedLine=n;
+          for(const node of container.querySelectorAll(".line"))node.setAttribute("aria-selected",String(node.dataset.line===String(n)));
+          renderInspector(file);
+        });
+        fragment.append(row);
+      }
+      container.append(fragment);
+      if(!visible.length)container.append(el("p","empty","No source lines match this filter and metric."));
+      renderInspector(file);
+    }
+    function renderInspector(file) {
+      const panel=$("inspector");panel.replaceChildren();
+      panel.append(el("h3","","Site evidence"));
+      if(!file || selectedLine===null) {panel.append(el("p","hint","Select a source line to inspect its sites."));return;}
+      panel.append(el("p","hint","Line "+selectedLine+" · All metrics at this source location"));
+      const row=file.byLine.get(selectedLine) ?? emptyRow();
+      for(const site of row.sites) {
+        const box=el("div","evidence");const head=el("div","head");
+        head.append(el("span","kind",labels[site.kind]),pill(String(site.hits)+" hits",isHit(site)?"good":"bad"));
+        box.append(head,el("div","loc","Column "+site.column));
+        if(site.outcome!==null)box.append(el("div","outcome",site.outcome));
+        box.append(el("div","id",site.id));panel.append(box);
+      }
+      for(const type of ["unsupported","excluded"]) for(const entry of row[type]){
+        const box=el("div","evidence");const head=el("div","head");
+        head.append(el("span","kind",labels[entry.kind]),pill(type,type==="unsupported"?"warn":"neutral"));
+        box.append(head,el("div","loc","Column "+entry.column),el("div","reason",entry.reason));panel.append(box);
+      }
+      if(!row.sites.length&&!row.unsupported.length&&!row.excluded.length)panel.append(el("p","hint","No measured site starts on this line."));
+    }
+    $("metric").addEventListener("change",e=>selectMetric(e.target.value));
+    $("query").addEventListener("input",renderFiles);
+    for(const button of $("filters").querySelectorAll("button"))button.addEventListener("click",()=>{
+      filter=button.dataset.filter;selectedLine=null;
+      for(const b of $("filters").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b===button));
+      renderSource();
+    });
+    selectMetric(metric);
+  } catch(error) {
+    $("app").replaceChildren(el("div","error","Could not render coverage report: "+error.message));
+  }
+})();
+</script>
+</body>
+</html>

@@ -353,6 +353,20 @@
       "interfaces": "Preserve existing instrumentation, session, adapter, CLI and canonical report APIs; explicit owner approval after WP26 is mandatory",
       "acceptance": "Follow docs/superpowers/plans/2026-12-30-hering-compiler-integration.md WP27. Execute only approved GO migration or approved conservative NO-GO fallback; BLOCKED stops. Real red-green regression tests, no scope leakage or speculative macro/operator rewrites, preserve supported exact coverage and source IDs, user semantics and one normal build; strict rejects unknown. All existing ordinary gates on both runtime pairs, no full ecosystem benchmark; independent acceptance, no automatic follow-up.",
       "status": "ready_for_implementation_when_dependencies_accepted"
+    },
+    {
+      "id": "WP28",
+      "priority": "P1",
+      "title": "Standalone HTML coverage report",
+      "depends": [
+        "WP21",
+        "WP23",
+        "WP27"
+      ],
+      "paths": "lib/hering/export/html.ex; lib/mix/tasks/hering.html.ex; priv/hering/report.html; test/hering/html_export_test.exs; README.md; .github/workflows/ci.yml",
+      "interfaces": "Hering.Export.Html.render(report, source_root) -> binary; mix hering.html [--report FILE --source-root DIR --out FILE.html]",
+      "acceptance": "Render validated existing JSON with all five independent metrics, explicit completeness, zero hits, unsupported/excluded reasons and original source text verified against provenance. No additional coverage run, network dependencies or schema changes; source data safely embedded and arbitrary-size integer hits preserved in display. File search, metric/missed/gap filters and per-line outcome evidence; stale or malformed reports fail visibly. Test deterministic rendering, unsafe text escaping, stale/missing provenance, exact hits and CLI. Include HTML in ordinary CI artifact; no full benchmarks.",
+      "status": "ready_for_implementation_when_dependencies_accepted"
     }
   ]
 }
