@@ -39,9 +39,11 @@ See [ADR 0004](adr/0004-compiler-assisted-instrumentation.md) and the
    wrong instrumentation identity, symlink sources and invalid roots fail closed.
    This is source/scope freshness, not full build freshness: actual tool revision,
    runtime, dependencies and effective compile-time inputs are not all included.
-   A target snapshot identity alone does not authenticate a supplied diff, and
-   changed-line mapping is currently heuristic. Treat ambiguous changes with
-   caution pending WP32/WP33.
+   An immutable snapshot identity verifies the report's target snapshot only; it
+   does not authenticate arbitrary supplied diff text. With `source_root`,
+   changed-line evaluation additionally compares hunk new-side content and line
+   numbers against the verified target bytes; changed-line mapping is
+   conservative and fails closed on unclassified executable changes (WP32).
    Detected unsupported or excluded locations are listed explicitly; unsupported
    metrics are never promoted to supported and never get an invented
    denominator. `Report.build/4` uses conservative completeness
@@ -206,7 +208,13 @@ cannot be disproved by validating JSON alone.
      truncated, garbage, unsafe/traversal, ambiguous quoted/escaped, missing
      marker or inconsistent-path input raises `ArgumentError` (no silent
      recovery); unsupported binary sections in scope are
-     `unsupported_binary_diff` incomplete failures.
+     `unsupported_binary_diff` incomplete failures. With `source_root`, every
+     in-scope hunk's new-side content and line numbers are compared against the
+     verified target bytes; a wrong payload or shifted line number yields
+     `source_verification_failed` incomplete (report snapshot identity remains
+     verified separately and never authenticates supplied diff text alone).
+     `snapshot`-only evaluation verifies the report identity but has no target
+     bytes to authenticate diff text.
    - Scope rule: a section with added lines is in scope if its path is in the
      report inventory or ends in `.ex`/`.exs` (including tests/scripts),
      unless the exact normalized path is listed in `out_of_scope_paths`.
@@ -214,9 +222,15 @@ cannot be disproved by validating JSON alone.
      `missing_changed_source` (no fabricated zero-hit site). Non-source/
      absent files outside scope are `not_in_report` and not applicable;
      explicit exclusions are `out_of_scope` and listed in
-     `out_of_scope_paths`; deletions are `removed_file`; diffs without added
-     lines are `no_changed_lines`; mapped files without executable sites on
-     added lines are `no_changed_executable_sites` (not 100% coverage).
+     `out_of_scope_paths` (no evidence, coverage or diff-payload authenticity
+     assessment); deletions are `removed_file` (no added lines assessed);
+     pure renames / diffs without added lines are `no_changed_lines`;
+     mapped files without executable sites on added lines are
+     `no_changed_executable_sites` (not 100% coverage). That label is only used
+     when every added line is proven non-executable from verified source bytes
+     (real comment or blank line outside multiline literal tokens); without
+     verified source bytes, `#`/`end`/blank text alone is never proof and
+     non-direct lines yield `ambiguous_decision_span` incomplete.
    - Any `unsupported` or `excluded` report entry in a touched in-scope file
      conservatively makes the result incomplete (file-level rule because the
      schema has no end spans), preserving the original line/column/kind/reason
@@ -225,12 +239,23 @@ cannot be disproved by validating JSON alone.
      `out_of_scope_paths` opt-out overrides this and is visible as
      `out_of_scope` in file classifications; it never implies measured
      coverage.
-   - Multiline decision heuristic is diagnostic only: an added non-trivial
-     line (not blank/`end`/comment) with no site starting on it but a
-     preceding `branch`/`condition` site in the same hunk includes the
-     nearest decision site for diagnostics, classifies
-     `multiline_decision_span`, and always adds an `ambiguous_decision_span`
-     incomplete failure (even when all mapped sites are covered).
+   - Conservative changed-line mapping: any added/modified line in a touched
+     in-scope file that is not proven non-executable from verified source bytes
+     and not mapped to all relevant assessed evidence yields
+     `ambiguous_decision_span` incomplete. With verified source bytes, a line
+     proven non-executable requires token/AST evidence of a real comment or
+     blank line outside multiline literal tokens (a `#` line inside a
+     heredoc/string is executable data, not a comment). A direct site on a
+     line is insufficient when an enclosing multiline expression/decision spans
+     other report sites on other lines that are not mapped (e.g. a direct
+     statement site with unaccounted branch/condition evidence). Without
+     reliable source bytes/spans, non-direct lines remain incomplete; hunk
+     context size (`--unified=0`, `3`, `20`) and textual `#`/`end` prefixes
+     cannot turn them green. The multiline decision heuristic (nearest
+     preceding branch/condition within a hunk) is diagnostic only and always
+     accompanies `ambiguous_decision_span` when relevant; classifies
+     `multiline_decision_span`. Exact end spans for every construct are not
+     promised; schema-v2 span migration is separate follow-up work.
    - Diff completeness cannot exceed report evidence: if any metric in the
      report `completeness` map is `incomplete` or `unknown`, the diff result is
      `incomplete` even when changed-site mapping finds all queried sites
@@ -248,7 +273,10 @@ cannot be disproved by validating JSON alone.
      `uncovered_changed_site`, `missing_changed_source`,
      `unsupported_in_changed_file`, `excluded_in_changed_file`,
      `ambiguous_decision_span`, `unsupported_binary_diff`,
-     `report_completeness_incomplete`, `report_completeness_unknown`.
+     `report_completeness_incomplete`, `report_completeness_unknown`, plus
+     provenance/source verification failures including
+     `source_verification_failed` for diff new-side payload or line-number
+     mismatches against verified target bytes.
      Incomplete evidence dominates coverage misses (`incomplete` status, both
      failure types preserved); `failed` has complete evidence with misses.
      `not_applicable` has zero/null denominators and is never reported as
@@ -260,7 +288,10 @@ cannot be disproved by validating JSON alone.
      declared report-relative policy; it is not proof of all source semantics.
      Source freshness is proven by report provenance verified against the
      target source root or explicit snapshot identity; a bare unified diff
-     alone never proves freshness.
+     alone never proves freshness. Snapshot identity alone does not
+     authenticate the supplied diff text; with `source_root`, hunk new-side
+     content/line numbers are verified against target bytes, while wrong
+     payloads/line numbers fail `source_verification_failed`.
 
 5. Strict execution: `Hering.Session.start_fixture/2` and `start_source/3`
    accept `strict: true`, which returns `{:error, {:unsupported, entries}}`

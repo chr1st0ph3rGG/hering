@@ -155,6 +155,78 @@ defmodule Hering.DiffIntegrityTest do
            }
   end
 
+  test "source_root rejects wrong new-side payload and shifted line numbers with matching provenance" do
+    dir = new_repo()
+
+    old_source = """
+    defmodule Payload do
+      def run(flag), do: if(flag, do: :old, else: :b)
+    end
+    """
+
+    new_source = """
+    defmodule Payload do
+      def run(flag), do: if(flag, do: :new, else: :b)
+    end
+    """
+
+    write!(dir, "lib/payload.ex", old_source)
+    git(dir, ["add", "lib/payload.ex"])
+    git(dir, ["commit", "-q", "-m", "old"])
+    write!(dir, "lib/payload.ex", new_source)
+
+    diff = git(dir, ["diff", "--unified=0"])
+    assert diff =~ "+  def run(flag), do: if(flag, do: :new, else: :b)"
+
+    sites = [
+      %{
+        "id" => "branch:payload:then",
+        "file" => "lib/payload.ex",
+        "line" => 2,
+        "column" => 22,
+        "kind" => "branch",
+        "outcome" => "then",
+        "hits" => 1
+      },
+      %{
+        "id" => "branch:payload:else",
+        "file" => "lib/payload.ex",
+        "line" => 2,
+        "column" => 22,
+        "kind" => "branch",
+        "outcome" => "else",
+        "hits" => 1
+      }
+    ]
+
+    report =
+      Report.build([Report.file("lib/payload.ex", new_source)], sites, [], [], complete())
+      |> Report.put_provenance(%{"mode" => "files", "files" => ["lib/payload.ex"]})
+
+    valid = Diff.evaluate(report, diff, source_root: dir)
+    assert valid["passed"] == true
+    assert valid["status"] == "passed"
+    assert valid["failures"] == []
+    assert valid["target_snapshot"]["verified"] == true
+
+    forged = String.replace(diff, ":new", ":forged")
+    wrong = Diff.evaluate(report, forged, source_root: dir)
+    assert wrong["passed"] == false
+    assert wrong["status"] == "incomplete"
+    assert wrong["target_snapshot"]["verified"] == true
+
+    assert Enum.any?(wrong["failures"], fn failure ->
+             failure["path"] == "lib/payload.ex" and
+               failure["reason"] == "source_verification_failed"
+           end)
+
+    shifted = Regex.replace(~r/@@ -2 \+2 @@/, diff, "@@ -2 +3 @@")
+    refute shifted == diff
+    shifted_result = Diff.evaluate(report, shifted, source_root: dir)
+    assert shifted_result["status"] == "incomplete"
+    assert shifted_result["passed"] == false
+  end
+
   test "diff freshness verifies source root, rejects stale/extra trees and requires snapshot or root" do
     dir = new_repo()
     source = "defmodule Fresh do\n  def run(flag), do: if(flag, do: :a, else: :b)\nend\n"

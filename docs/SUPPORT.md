@@ -240,6 +240,35 @@ compile-time macro expansion) explicitly in
 `docs/ECOSYSTEM_BENCHMARK.md`; those differences are not silently dropped or
 reported as fully covered.
 
+## Conservative changed-line coverage and diff authenticity (WP32)
+
+Changed-line evaluation (`Hering.Diff.evaluate/2,3`) now fails closed on
+unclassified executable changes instead of relying on hunk context or textual
+prefixes:
+
+- With `source_root`, report files are verified against target bytes and
+  re-analysed with the Elixir parser/tokenizer. Every hunk's new-side lines are
+  compared by line number and content against verified target bytes; wrong
+  payloads or shifted line numbers produce `source_verification_failed`
+  incomplete failures. The verified report snapshot identity is kept separate
+  from diff authenticity: snapshot-only evaluation verifies the report identity
+  but has no bytes to authenticate arbitrary supplied diff text.
+- An added/modified line is treated as non-executable only when verified source
+  metadata proves a real comment or blank line outside multiline literal tokens
+  (a `#` line or blank line inside a heredoc/string is data, not a comment).
+  Otherwise a non-direct line always yields `ambiguous_decision_span`
+  incomplete; direct sites on a line also fail incomplete when an enclosing
+  multiline expression/decision spans other report sites on other lines that
+  are not mapped (e.g. direct statement site with unaccounted
+  branch/condition evidence). Hunk context size (`--unified=0`, `3`, `20`) and
+  `#`/`end` text alone cannot turn ambiguous changes green.
+- Verified comment/blank-only additions remain `not_applicable`; direct
+  complete mappings still pass; missing/unknown evidence fails. Pure renames
+  and delete-only diffs remain `no_changed_lines`/`removed_file`, and explicit
+  `out_of_scope_paths` skip coverage and diff-payload assessment.
+- Exact end spans for every construct are not promised; a schema-v2 span
+  migration is separate follow-up work.
+
 ## Independent regression and release evidence (WP22)
 
 Release evidence is independently auditable from the exact commit and runtime:
@@ -274,11 +303,12 @@ required.
 ## Open best-effort hardening work
 
 [WP29-WP35](superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
-register additional regression hypotheses and bounded remedies, including
-same-target stale-lock recovery (WP31), diff mapping without hunk context
-(WP32), source versus build identity (WP33), and runtime profiling (WP34).
-They do not supersede the compiler NO-GO or weaken existing strict gates.
-New findings require reproduction before being treated as confirmed.
+register additional regression hypotheses and bounded remedies; WP29–WP32 are
+implemented above (lexical scope/imports, quote options, race-safe publication
+ownership, conservative diff mapping), while source versus build identity
+(WP33) and runtime profiling (WP34) remain open. They do not supersede the
+compiler NO-GO or weaken existing strict gates. New findings require
+reproduction before being treated as confirmed.
 
 ## Compilation lifecycle and worker isolation (WP17/WP18)
 
