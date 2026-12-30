@@ -272,17 +272,26 @@ cannot be disproved by validating JSON alone.
    worker completion and independent report validation; stale reports are
    removed before the run). Worker timeout is bounded by
    `HERING_WORKER_TIMEOUT_MS` (default 900000 ms; exit `124` on timeout).
-   Same-project publication ownership: a controller holds the cross-process
-   `cover/.hering-publish.lock` from before stale report/stage cleanup through
-   worker execution, report validation, promotion and cleanup. A concurrent
-   `mix hering` for the same project exits `75` with a busy/conflict error and
-   does not delete or replace the owner's report, stage, or lock. Ownership is
-   released on normal completion, failing tests, worker timeout and cleanup;
-   a lock left by a dead controller (checked by same-host PID, `/proc` start
-   time and boot id) is reclaimed by the next run, stale stage directories are
-   removed, and a worker watchdog stops an orphan worker when its controller
-   disappears so a leftover stage can never be promoted. Runs in different
-   project directories use independent locks.
+   Same-project publication ownership: a controller holds an exclusive
+   kernel binding of a Linux abstract Unix domain socket derived from the
+   expanded project root path (`:socket.bind/2` on the local domain), from before
+   stale report/stage cleanup through worker execution, report validation,
+   promotion and cleanup. The bind is atomic and the kernel releases ownership
+   immediately when the controller OS process exits; a metadata directory at
+   `cover/.hering-publish.lock` carries diagnostics and is written or removed
+   only while the binding is held, so a stale or malformed directory is never
+   reclaimed by a read-then-rename path. A concurrent `mix hering` for the same
+   project exits `75` with a busy/conflict error and does not delete or replace
+   the owner's report, stage, metadata, or ownership. Ownership is released on
+   normal completion, failing tests, worker timeout and cleanup; stale stage
+   directories are removed, the worker watchdog validates the controller PID
+   and `/proc` start time, and an orphan worker or surviving descendant cannot
+   publish into a later run because only the controller promotes a staged
+   report whose status and run id validate. Runs in different project
+   directories use independent locks. Ownership is same-host and
+   same-network-namespace only; shared filesystems across hosts and symlinked
+   project-path aliases are not coordinated, and unsupported platforms or
+   socket failures fail visibly with no unsafe filesystem fallback.
    `mix test --cover` with `Hering.MixAdapter` and the in-process
    `Hering.Session` fixture APIs are compatibility/single-fixture interfaces:
    they do not provide VM-level isolation for concurrent same-module runs and

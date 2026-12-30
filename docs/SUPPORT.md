@@ -178,6 +178,37 @@ traversal, with the effective unquote mode determined per quote level:
   runtime pairs. Dynamic runtime quote options remain a compiler error and are
   not reinterpreted by the instrumenter.
 
+## Publication ownership and crash-safe stale recovery (WP31)
+
+Publication ownership uses a kernel-managed exclusive bind of a Linux abstract
+Unix domain socket derived from the expanded project root path, held for the full
+controller publication/cleanup lifetime by a dedicated lock-holder process. The
+kernel bind is atomic and released automatically when the owner OS process
+dies; no filesystem path is unlinked or renamed to claim ownership, so no
+read-then-rename reclaim path can steal a newly acquired lock. The
+`cover/.hering-publish.lock` directory is diagnostics only and is written or
+removed only while the socket binding is held; stale or malformed metadata is
+replaced after the next owner acquires the binding.
+
+- Bounded probes on both CI runtime pairs verify exclusive bind, release, and
+  cross-process release after owner kill. `mix test` regression coverage adds
+  simultaneous separate-OS-process acquisition from stale metadata (exactly one
+  owner, busy contenders touch nothing), owner OS death, malformed metadata and
+  repeated release (a stale handle using the same run id cannot remove a later
+  owner), independent project roots, and an old read-then-rename interleaving as
+  a negative control.
+- Orphan workers and surviving descendant processes cannot publish into a later
+  run: only the controller validates and promotes its staged report for the
+  matching run id; the watchdog and pre-finalization guard check controller PID
+  and `/proc` start time, and stale stage cleanup runs at controller start and
+  completion. Timeout/controller-crash tests assert no stale report and clean
+  stage/lock state.
+- Platform and filesystem assumptions: Linux abstract Unix domain sockets,
+  same host and same network namespace; shared filesystems across hosts and
+  symlinked project-path aliases are not coordinated. Unsupported platforms or
+  socket failures fail visibly with no filesystem fallback. No external `flock`
+  helper dependency is introduced.
+
 ## Context-aware instrumentation and explicit completeness (WP19)
 
 `Instrumenter.instrument/3` and `inventory/2` now attach explicit per-metric
