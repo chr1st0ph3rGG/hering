@@ -1,0 +1,943 @@
+defmodule HeringWP27Fixtures.CustomIf do
+  defmacro unquote(:if)(condition, clauses) do
+    quote do: {:custom_if, unquote(condition), unquote(Macro.escape(clauses))}
+  end
+end
+
+defmodule HeringWP27Fixtures.CustomOps do
+  defmacro unquote(:and)(left, right) do
+    quote do: {:custom_and, unquote(left), unquote(right)}
+  end
+
+  defmacro unquote(:or)(left, right) do
+    quote do: {:custom_or, unquote(left), unquote(right)}
+  end
+
+  defmacro unquote(:&&)(left, right) do
+    quote do: {:custom_andand, unquote(left), unquote(right)}
+  end
+
+  defmacro unquote(:||)(left, right) do
+    quote do: {:custom_oror, unquote(left), unquote(right)}
+  end
+
+  defmacro unquote(:if)(condition, clauses) do
+    quote do: {:custom_if, unquote(condition), unquote(Macro.escape(clauses))}
+  end
+
+  defmacro unquote(:unless)(condition, clauses) do
+    quote do: {:custom_unless, unquote(condition), unquote(Macro.escape(clauses))}
+  end
+end
+
+defmodule HeringWP27Fixtures.FunctionConditionals do
+  def unquote(:if)(condition, clauses), do: {:function_if, condition, clauses}
+  def unquote(:unless)(condition, clauses), do: {:function_unless, condition, clauses}
+end
+
+defmodule HeringWP27Fixtures.ScopeMacro do
+  defmacro pick(ast) do
+    shape =
+      case ast do
+        {:&&, _, _} -> :raw_andand
+        {:and, _, _} -> :raw_and
+        {:||, _, _} -> :raw_oror
+        {:or, _, _} -> :raw_or
+        _ -> :rewritten
+      end
+
+    quote do: unquote(shape)
+  end
+end
+
+defmodule HeringWP27Fixtures.ScopeFunction do
+  def pick(value), do: {:function_pick, value}
+end
+
+defmodule HeringWP27Fixtures.OtherKernelMacro do
+  defmacro unquote(:if)(condition, clauses) do
+    quote do: {:other_kernel_if, unquote(condition), unquote(Macro.escape(clauses))}
+  end
+
+  defmacro unquote(:unless)(condition, clauses) do
+    quote do: {:other_kernel_unless, unquote(condition), unquote(Macro.escape(clauses))}
+  end
+end
+
+defmodule HeringWP27Fixtures.PrivateDefaultMacro do
+  defmacro shape(ast, suffix \\ :ok) do
+    shape =
+      case ast do
+        {:&&, _, _} -> :raw_andand
+        {:and, _, _} -> :raw_and
+        _ -> :other
+      end
+
+    quote do: {unquote(shape), unquote(suffix)}
+  end
+end
+
+defmodule HeringWP27Fixtures.DefaultFunction do
+  def compute(value, factor \\ 2), do: {value, factor}
+end
+
+defmodule HeringWP27.ScopeOperatorRegressionTest do
+  use ExUnit.Case, async: false
+
+  alias Hering.Session
+
+  defp capture(fun) do
+    {:ok, fun.()}
+  rescue
+    exception -> {:error, exception.__struct__, Exception.message(exception)}
+  end
+
+  defp purge(module) do
+    _ = :code.purge(module)
+    _ = :code.delete(module)
+    _ = :code.purge(module)
+    :ok
+  end
+
+  defp baseline(source, module, fun) do
+    purge(module)
+
+    try do
+      [{^module, _}] = Code.compile_string(source, "wp27_baseline.ex")
+      capture(fn -> fun.(module) end)
+    after
+      purge(module)
+    end
+  end
+
+  defp instrumented(source, file, fun) do
+    {:ok, session} = Session.start_source(source, file)
+
+    try do
+      result = capture(fn -> fun.(session.module) end)
+      {:ok, report} = Session.finish(session, :manual)
+      {result, report}
+    after
+      Session.stop(session)
+    end
+  end
+
+  defp assert_same(source, file, module, fun) do
+    expected = baseline(source, module, fun)
+    {actual, report} = instrumented(source, file, fun)
+    assert actual == expected
+    report
+  end
+
+  defp lines_of(source, snippet) do
+    source
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.filter(fn {line, _index} -> String.contains?(line, snippet) end)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp line_of(source, snippet) do
+    case lines_of(source, snippet) do
+      [line] -> line
+      other -> raise "expected one line for #{inspect(snippet)}, got #{inspect(other)}"
+    end
+  end
+
+  defp line_hits(report, kind, line, outcome) do
+    report["sites"]
+    |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line and &1["outcome"] == outcome))
+    |> Enum.map(& &1["hits"])
+    |> Enum.sum()
+  end
+
+  defp sites_on_line(report, kind, line) do
+    report["sites"]
+    |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line))
+  end
+
+  defp unsupported_lines(report, kind, reason_substring) do
+    report["unsupported"]
+    |> Enum.filter(&(&1["kind"] == kind and String.contains?(&1["reason"], reason_substring)))
+    |> Enum.map(& &1["line"])
+    |> Enum.sort()
+  end
+
+  defp completeness(report), do: report["completeness"]
+
+  describe "branch-local lexical scope" do
+    test "import inside an if arm does not leak to sibling or later Kernel.if" do
+      source = """
+      defmodule HeringWP27.ScopeImport do
+        def run(flag) do
+          if flag do
+            import Kernel, except: [if: 2]
+            import HeringWP27Fixtures.CustomIf, only: [if: 2]
+            if(false, do: :then_value, else: :then_else)
+          else
+            if(true, do: :else_yes, else: :else_no)
+          end
+        end
+
+        def nested do
+          if true do
+            if true do
+              import Kernel, except: [if: 2]
+              import HeringWP27Fixtures.CustomIf, only: [if: 2]
+              if(false, do: :inner_value, else: :inner_else)
+            else
+              :inner_no
+            end
+
+            if(true, do: :after_nested, else: :nested_else)
+          else
+            :outer_no
+          end
+        end
+      end
+      """
+
+      custom_run_line = line_of(source, "if(false, do: :then_value")
+      custom_nested_line = line_of(source, "if(false, do: :inner_value")
+      else_kernel_line = line_of(source, "if(true, do: :else_yes")
+      after_kernel_line = line_of(source, "if(true, do: :after_nested")
+
+      report_false =
+        assert_same(
+          source,
+          "test/fixtures/wp27_scope_import.ex",
+          HeringWP27.ScopeImport,
+          fn mod -> mod.run(false) end
+        )
+
+      assert unsupported_lines(report_false, "branch", "macro expansion") ==
+               Enum.sort([custom_run_line, custom_nested_line])
+
+      refute else_kernel_line in unsupported_lines(report_false, "branch", "")
+      refute after_kernel_line in unsupported_lines(report_false, "branch", "")
+
+      assert Enum.sort(
+               Enum.map(sites_on_line(report_false, "branch", else_kernel_line), & &1["outcome"])
+             ) ==
+               ["else", "then"]
+
+      assert line_hits(report_false, "branch", else_kernel_line, "then") == 1
+      assert line_hits(report_false, "branch", else_kernel_line, "else") == 0
+      assert line_hits(report_false, "condition", else_kernel_line, "true") == 1
+      assert line_hits(report_false, "condition", else_kernel_line, "false") == 0
+
+      assert Enum.sort(
+               Enum.map(sites_on_line(report_false, "branch", after_kernel_line), & &1["outcome"])
+             ) ==
+               ["else", "then"]
+
+      assert completeness(report_false)["branch"] == "incomplete"
+      assert completeness(report_false)["condition"] == "unknown"
+      assert completeness(report_false)["statement"] == "complete"
+      assert completeness(report_false)["function"] == "complete"
+
+      report_nested =
+        assert_same(
+          source,
+          "test/fixtures/wp27_scope_import.ex",
+          HeringWP27.ScopeImport,
+          fn mod -> mod.nested() end
+        )
+
+      assert line_hits(report_nested, "branch", after_kernel_line, "then") == 1
+      assert line_hits(report_nested, "branch", after_kernel_line, "else") == 0
+      assert line_hits(report_nested, "condition", after_kernel_line, "true") == 1
+
+      assert unsupported_lines(report_nested, "branch", "macro expansion") ==
+               Enum.sort([custom_run_line, custom_nested_line])
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, "test/fixtures/wp27_scope_import.ex", strict: true)
+
+      assert Enum.sort(Enum.map(entries, & &1["line"])) ==
+               Enum.sort([custom_run_line, custom_nested_line])
+    end
+
+    test "alias inside an if arm does not leak to sibling or subsequent remote macro calls" do
+      source = """
+      defmodule HeringWP27.ScopeAlias do
+        require HeringWP27Fixtures.ScopeMacro, as: Target
+
+        def run(flag) do
+          result =
+            if flag do
+              alias HeringWP27Fixtures.ScopeFunction, as: Target
+              Target.pick(:then_value)
+            else
+              Target.pick(1 && 2)
+            end
+
+          after_value = Target.pick(1 && 2)
+          {result, after_value}
+        end
+      end
+      """
+
+      if_line = line_of(source, "if flag do")
+      [else_macro_line, after_macro_line] = lines_of(source, "Target.pick(1 && 2)")
+
+      report_true =
+        assert_same(
+          source,
+          "test/fixtures/wp27_scope_alias.ex",
+          HeringWP27.ScopeAlias,
+          fn mod -> mod.run(true) end
+        )
+
+      assert unsupported_lines(report_true, "branch", "macro expansion") ==
+               Enum.sort([else_macro_line, after_macro_line])
+
+      assert report_true["sites"]
+             |> Enum.filter(&(&1["kind"] in ["branch", "condition"]))
+             |> Enum.map(& &1["line"])
+             |> Enum.uniq() == [if_line]
+
+      assert line_hits(report_true, "branch", if_line, "then") == 1
+      assert line_hits(report_true, "branch", if_line, "else") == 0
+      assert line_hits(report_true, "condition", if_line, "true") == 1
+
+      report_false =
+        assert_same(
+          source,
+          "test/fixtures/wp27_scope_alias.ex",
+          HeringWP27.ScopeAlias,
+          fn mod -> mod.run(false) end
+        )
+
+      assert line_hits(report_false, "branch", if_line, "then") == 0
+      assert line_hits(report_false, "branch", if_line, "else") == 1
+      assert line_hits(report_false, "condition", if_line, "false") == 1
+
+      assert report_false["sites"]
+             |> Enum.filter(&(&1["kind"] in ["branch", "condition"]))
+             |> Enum.all?(&(&1["line"] == if_line))
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, "test/fixtures/wp27_scope_alias.ex", strict: true)
+
+      assert Enum.sort(Enum.map(entries, & &1["line"])) ==
+               Enum.sort([else_macro_line, after_macro_line])
+    end
+
+    test "clean branch-local import isolates from a later supported Kernel.if and passes strict" do
+      source = """
+      defmodule HeringWP27.ScopeImportClean do
+        def run(flag) do
+          if flag do
+            import Kernel, except: [if: 2]
+            import HeringWP27Fixtures.FunctionConditionals, only: [if: 2]
+            _ = is_integer(1)
+            if(false, do: :then_value, else: :then_else)
+          else
+            if(true, do: :else_yes, else: :else_no)
+          end
+        end
+      end
+      """
+
+      else_kernel_line = line_of(source, "if(true, do: :else_yes")
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/wp27_scope_import_clean.ex",
+          HeringWP27.ScopeImportClean,
+          fn mod -> mod.run(false) end
+        )
+
+      assert report["unsupported"] == []
+
+      assert Enum.sort(
+               Enum.map(sites_on_line(report, "branch", else_kernel_line), & &1["outcome"])
+             ) ==
+               ["else", "then"]
+
+      assert line_hits(report, "branch", else_kernel_line, "then") == 1
+      assert line_hits(report, "condition", else_kernel_line, "true") == 1
+
+      assert completeness(report) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+
+      assert {:ok, _session} =
+               Session.start_source(source, "test/fixtures/wp27_scope_import_clean.ex",
+                 strict: true
+               )
+    end
+
+    test "case and cond clause aliases do not leak between clauses" do
+      source = """
+      defmodule HeringWP27.ScopeClauses do
+        require HeringWP27Fixtures.ScopeMacro, as: Target
+
+        def case_run(x) do
+          case x do
+            1 ->
+              alias HeringWP27Fixtures.ScopeFunction, as: Target
+              Target.pick(:one)
+
+            _ ->
+              Target.pick(1 && 2)
+          end
+        end
+
+        def cond_run(x) do
+          cond do
+            x == 1 ->
+              alias HeringWP27Fixtures.ScopeFunction, as: Target
+              Target.pick(:one)
+
+            true ->
+              Target.pick(1 && 2)
+          end
+        end
+      end
+      """
+
+      [case_else_line, cond_else_line] = lines_of(source, "Target.pick(1 && 2)")
+
+      for {call, _expected} <- [
+            {fn mod -> mod.case_run(1) end, {:function_pick, :one}},
+            {fn mod -> mod.case_run(2) end, :raw_andand},
+            {fn mod -> mod.cond_run(1) end, {:function_pick, :one}},
+            {fn mod -> mod.cond_run(2) end, :raw_andand}
+          ] do
+        report =
+          assert_same(
+            source,
+            "test/fixtures/wp27_scope_clauses.ex",
+            HeringWP27.ScopeClauses,
+            call
+          )
+
+        assert unsupported_lines(report, "branch", "macro expansion") ==
+                 Enum.sort([case_else_line, cond_else_line])
+
+        assert sites_on_line(report, "branch", case_else_line) == []
+        assert sites_on_line(report, "condition", case_else_line) == []
+        assert sites_on_line(report, "branch", cond_else_line) == []
+        assert sites_on_line(report, "condition", cond_else_line) == []
+      end
+    end
+  end
+
+  describe "Boolean operator resolution" do
+    test "imported shadowed Boolean operators preserve semantics and fail closed" do
+      source = """
+      defmodule HeringWP27.ImportedOps do
+        import Kernel, except: [and: 2, or: 2, &&: 2, ||: 2, if: 2, unless: 2]
+        import HeringWP27Fixtures.CustomOps
+
+        def run_and do
+          value = true and false
+          {:result, value}
+        end
+
+        def run_or do
+          value = true or false
+          {:result, value}
+        end
+
+        def run_andand do
+          value = 1 && 2
+          {:result, value}
+        end
+
+        def run_oror do
+          value = false || 3
+          {:result, value}
+        end
+
+        def run_if do
+          value = if(false, do: :a, else: :b)
+          {:result, value}
+        end
+
+        def run_unless do
+          value = unless(false, do: :a, else: :b)
+          {:result, value}
+        end
+      end
+      """
+
+      calls = [
+        {"true and false", fn mod -> mod.run_and() end},
+        {"true or false", fn mod -> mod.run_or() end},
+        {"1 && 2", fn mod -> mod.run_andand() end},
+        {"false || 3", fn mod -> mod.run_oror() end},
+        {"if(false, do: :a, else: :b)", fn mod -> mod.run_if() end},
+        {"unless(false, do: :a, else: :b)", fn mod -> mod.run_unless() end}
+      ]
+
+      call_lines = for {snippet, _call} <- calls, do: line_of(source, snippet)
+
+      reports =
+        for {_snippet, call} <- calls do
+          assert_same(source, "test/fixtures/wp27_imported_ops.ex", HeringWP27.ImportedOps, call)
+        end
+
+      for report <- reports do
+        assert unsupported_lines(report, "branch", "macro expansion") == Enum.sort(call_lines)
+        assert Enum.filter(report["sites"], &(&1["kind"] in ["branch", "condition"])) == []
+        assert completeness(report)["branch"] == "incomplete"
+        assert completeness(report)["condition"] == "unknown"
+        assert completeness(report)["statement"] == "complete"
+        assert completeness(report)["function"] == "complete"
+      end
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, "test/fixtures/wp27_imported_ops.ex", strict: true)
+
+      assert Enum.sort(Enum.map(entries, & &1["line"])) == Enum.sort(call_lines)
+      assert Enum.all?(entries, &(&1["kind"] == "branch"))
+    end
+
+    test "local unquote-defined macros are indexed and shadowed operators preserve semantics" do
+      source = """
+      defmodule HeringWP27.LocalOps do
+        import Kernel, except: [and: 2, or: 2, &&: 2, ||: 2, if: 2, unless: 2]
+
+        defmacro unquote(:and)(left, right) do
+          quote do: {:local_and, unquote(left), unquote(right)}
+        end
+
+        defmacro unquote(:or)(left, right) do
+          quote do: {:local_or, unquote(left), unquote(right)}
+        end
+
+        defmacro unquote(:&&)(left, right) do
+          quote do: {:local_andand, unquote(left), unquote(right)}
+        end
+
+        defmacro unquote(:||)(left, right) do
+          quote do: {:local_oror, unquote(left), unquote(right)}
+        end
+
+        defmacro unquote(:if)(condition, clauses) do
+          quote do: {:local_if, unquote(condition), unquote(Macro.escape(clauses))}
+        end
+
+        defmacrop unquote(:unless)(condition, clauses) do
+          quote do: {:local_private_unless, unquote(condition), unquote(Macro.escape(clauses))}
+        end
+
+        def run_and do
+          value = true and false
+          {:result, value}
+        end
+
+        def run_or do
+          value = true or false
+          {:result, value}
+        end
+
+        def run_andand do
+          value = 1 && 2
+          {:result, value}
+        end
+
+        def run_oror do
+          value = false || 3
+          {:result, value}
+        end
+
+        def run_if do
+          value = if(false, do: :a, else: :b)
+          {:result, value}
+        end
+
+        def run_unless do
+          value = unless(false, do: :a, else: :b)
+          {:result, value}
+        end
+      end
+      """
+
+      call_snippets = [
+        {"true and false", fn mod -> mod.run_and() end},
+        {"true or false", fn mod -> mod.run_or() end},
+        {"1 && 2", fn mod -> mod.run_andand() end},
+        {"false || 3", fn mod -> mod.run_oror() end},
+        {"if(false, do: :a, else: :b)", fn mod -> mod.run_if() end},
+        {"unless(false, do: :a, else: :b)", fn mod -> mod.run_unless() end}
+      ]
+
+      definition_lines =
+        for snippet <- [
+              "defmacro unquote(:and)",
+              "defmacro unquote(:or)",
+              "defmacro unquote(:&&)",
+              "defmacro unquote(:||)",
+              "defmacro unquote(:if)",
+              "defmacrop unquote(:unless)"
+            ],
+            do: line_of(source, snippet)
+
+      call_lines = for {snippet, _} <- call_snippets, do: line_of(source, snippet)
+      expected_unsupported = Enum.sort(definition_lines ++ call_lines)
+
+      reports =
+        for {_snippet, call} <- call_snippets do
+          assert_same(source, "test/fixtures/wp27_local_ops.ex", HeringWP27.LocalOps, call)
+        end
+
+      for report <- reports do
+        assert unsupported_lines(report, "branch", "macro definitions") ==
+                 Enum.sort(definition_lines)
+
+        assert unsupported_lines(report, "branch", "macro expansion") == Enum.sort(call_lines)
+        assert Enum.filter(report["sites"], &(&1["kind"] in ["branch", "condition"])) == []
+        assert completeness(report)["branch"] == "incomplete"
+        assert completeness(report)["condition"] == "unknown"
+      end
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(source, "test/fixtures/wp27_local_ops.ex", strict: true)
+
+      assert Enum.sort(Enum.map(entries, & &1["line"])) == expected_unsupported
+    end
+
+    test "qualified Kernel Boolean operators remain supported decisions" do
+      source = """
+      defmodule HeringWP27.QualifiedOps do
+        def run_and do
+          value = Kernel.and(true, false)
+          {:result, value}
+        end
+
+        def run_or do
+          value = Kernel.or(false, true)
+          {:result, value}
+        end
+
+        def run_andand do
+          value = Kernel.&&(0, :yes)
+          {:result, value}
+        end
+
+        def run_oror do
+          value = Kernel.||(0, :yes)
+          {:result, value}
+        end
+      end
+      """
+
+      line_by_fun = %{
+        "run_and" => line_of(source, "Kernel.and(true, false)"),
+        "run_or" => line_of(source, "Kernel.or(false, true)"),
+        "run_andand" => line_of(source, "Kernel.&&(0, :yes)"),
+        "run_oror" => line_of(source, "Kernel.||(0, :yes)")
+      }
+
+      for {fun, line} <- line_by_fun do
+        report =
+          assert_same(
+            source,
+            "test/fixtures/wp27_qualified_ops.ex",
+            HeringWP27.QualifiedOps,
+            fn mod -> apply(mod, String.to_atom(fun), []) end
+          )
+
+        assert report["unsupported"] == []
+
+        assert Enum.sort(Enum.map(sites_on_line(report, "branch", line), & &1["outcome"])) ==
+                 ["evaluated", "skipped"]
+
+        assert completeness(report) == %{
+                 "line" => "complete",
+                 "statement" => "complete",
+                 "function" => "complete",
+                 "branch" => "complete",
+                 "condition" => "complete"
+               }
+      end
+
+      assert {:ok, _session} =
+               Session.start_source(source, "test/fixtures/wp27_qualified_ops.ex", strict: true)
+    end
+  end
+
+  describe "positive supported resolution fixtures" do
+    test "imported function conditionals remain ordinary calls with parity" do
+      source = """
+      defmodule HeringWP27.FunctionConditionals do
+        import Kernel, except: [if: 2, unless: 2]
+        import HeringWP27Fixtures.FunctionConditionals
+
+        def run_if do
+          value = if(false, do: :do_value, else: :else_value)
+          {:result, value}
+        end
+
+        def run_unless do
+          value = unless(true, do: :do_value, else: :else_value)
+          {:result, value}
+        end
+      end
+      """
+
+      for fun <- ["run_if", "run_unless"] do
+        report =
+          assert_same(
+            source,
+            "test/fixtures/wp27_function_conditionals.ex",
+            HeringWP27.FunctionConditionals,
+            fn mod -> apply(mod, String.to_atom(fun), []) end
+          )
+
+        assert report["unsupported"] == []
+
+        assert completeness(report) == %{
+                 "line" => "complete",
+                 "statement" => "complete",
+                 "function" => "complete",
+                 "branch" => "complete",
+                 "condition" => "complete"
+               }
+      end
+
+      assert {:ok, _session} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/wp27_function_conditionals.ex",
+                 strict: true
+               )
+    end
+
+    test "local and private AST-inspecting macros keep arguments untouched" do
+      source = """
+      defmodule HeringWP27.MacroArgs do
+        defmacro local_shape(ast) do
+          shape =
+            case ast do
+              {:&&, _, _} -> :raw_andand
+              {:and, _, _} -> :raw_and
+              _ -> :other
+            end
+
+          quote do: unquote(shape)
+        end
+
+        defmacrop private_shape(ast) do
+          shape =
+            case ast do
+              {:&&, _, _} -> :raw_andand
+              {:and, _, _} -> :raw_and
+              _ -> :other
+            end
+
+          quote do: unquote(shape)
+        end
+
+        def run_local, do: local_shape(1 && 2)
+        def run_private, do: private_shape(1 && 2)
+
+        def run_nested do
+          local_shape(
+            if true do
+              :yes
+            else
+              :no
+            end
+          )
+        end
+      end
+      """
+
+      definition_lines = [
+        line_of(source, "defmacro local_shape"),
+        line_of(source, "defmacrop private_shape")
+      ]
+
+      local_call_line = line_of(source, "local_shape(1 && 2)")
+      nested_call_line = lines_of(source, "local_shape(") |> Enum.max()
+      private_call_line = line_of(source, "private_shape(1 && 2)")
+
+      call_lines = [local_call_line, private_call_line, nested_call_line]
+
+      nested_if_line = line_of(source, "if true do")
+
+      for call <- [
+            fn mod -> mod.run_local() end,
+            fn mod -> mod.run_private() end,
+            fn mod -> mod.run_nested() end
+          ] do
+        report =
+          assert_same(source, "test/fixtures/wp27_macro_args.ex", HeringWP27.MacroArgs, call)
+
+        assert unsupported_lines(report, "branch", "macro definitions") ==
+                 Enum.sort(definition_lines)
+
+        assert Enum.sort(unsupported_lines(report, "branch", "macro expansion")) ==
+                 Enum.sort(call_lines)
+
+        assert sites_on_line(report, "branch", nested_if_line) == []
+        assert sites_on_line(report, "condition", nested_if_line) == []
+      end
+    end
+
+    test "qualified alias-shadowed Kernel macros and default-arity calls preserve positive behavior" do
+      source = """
+      defmodule HeringWP27.PositiveResolution do
+        require HeringWP27Fixtures.OtherKernelMacro
+        alias HeringWP27Fixtures.OtherKernelMacro, as: Kernel
+        import HeringWP27Fixtures.PrivateDefaultMacro
+        import HeringWP27Fixtures.DefaultFunction
+
+        def run_qualified_if, do: Kernel.if(false, do: :a, else: :b)
+        def run_qualified_unless, do: Kernel.unless(false, do: :a, else: :b)
+        def run_default_macro, do: shape(1 && 2)
+        def run_default_macro_full, do: shape(1 && 2, :custom)
+
+        def run_default_function do
+          value = compute(1 && 2)
+          {:result, value}
+        end
+      end
+      """
+
+      qualified_if_line = line_of(source, "Kernel.if(false")
+      qualified_unless_line = line_of(source, "Kernel.unless(false")
+      default_macro_line = line_of(source, "def run_default_macro,")
+      default_macro_full_line = line_of(source, "def run_default_macro_full,")
+      default_function_line = line_of(source, "value = compute(1 && 2)")
+
+      macro_lines = [
+        qualified_if_line,
+        qualified_unless_line,
+        default_macro_line,
+        default_macro_full_line
+      ]
+
+      report_macro =
+        assert_same(
+          source,
+          "test/fixtures/wp27_positive.ex",
+          HeringWP27.PositiveResolution,
+          fn mod -> mod.run_default_macro() end
+        )
+
+      assert unsupported_lines(report_macro, "branch", "macro expansion") ==
+               Enum.sort(macro_lines)
+
+      report_function =
+        assert_same(
+          source,
+          "test/fixtures/wp27_positive.ex",
+          HeringWP27.PositiveResolution,
+          fn mod -> mod.run_default_function() end
+        )
+
+      assert unsupported_lines(report_function, "branch", "macro expansion") ==
+               Enum.sort(macro_lines)
+
+      assert Enum.sort(
+               Enum.map(
+                 sites_on_line(report_function, "branch", default_function_line),
+                 & &1["outcome"]
+               )
+             ) ==
+               ["evaluated", "skipped"]
+
+      assert line_hits(report_function, "branch", default_function_line, "evaluated") == 1
+      assert line_hits(report_function, "branch", default_function_line, "skipped") == 0
+      assert line_hits(report_function, "condition", default_function_line, "true") == 2
+    end
+  end
+
+  describe "runtime quote unquote expressions" do
+    test "decisions inside runtime unquote are instrumented with parity" do
+      source = """
+      defmodule HeringWP27.Quotes do
+        def run_static do
+          ast =
+            quote do
+              if true, do: :quoted_yes, else: :quoted_no
+            end
+
+          match?({:if, _, _}, ast)
+        end
+
+        def run_dynamic(flag) do
+          Process.put(:wp27_quote_side, 0)
+
+          expr =
+            quote do
+              unquote(
+                if flag do
+                  Process.put(:wp27_quote_side, Process.get(:wp27_quote_side) + 1)
+                  :yes
+                else
+                  :no
+                end
+              )
+            end
+
+          {value, _binding} = Code.eval_quoted(expr)
+          {value, Process.get(:wp27_quote_side)}
+        end
+      end
+      """
+
+      dynamic_if_line = line_of(source, "if flag do")
+      static_if_line = line_of(source, "if true, do: :quoted_yes")
+
+      report_true =
+        assert_same(
+          source,
+          "test/fixtures/wp27_quotes.ex",
+          HeringWP27.Quotes,
+          fn mod -> mod.run_dynamic(true) end
+        )
+
+      assert Enum.sort(
+               Enum.map(sites_on_line(report_true, "branch", dynamic_if_line), & &1["outcome"])
+             ) ==
+               ["else", "then"]
+
+      assert line_hits(report_true, "branch", dynamic_if_line, "then") == 1
+      assert line_hits(report_true, "branch", dynamic_if_line, "else") == 0
+      assert line_hits(report_true, "condition", dynamic_if_line, "true") == 1
+      assert line_hits(report_true, "condition", dynamic_if_line, "false") == 0
+      assert sites_on_line(report_true, "branch", static_if_line) == []
+      assert sites_on_line(report_true, "condition", static_if_line) == []
+      assert report_true["unsupported"] == []
+
+      assert completeness(report_true) == %{
+               "line" => "complete",
+               "statement" => "complete",
+               "function" => "complete",
+               "branch" => "complete",
+               "condition" => "complete"
+             }
+
+      report_false =
+        assert_same(
+          source,
+          "test/fixtures/wp27_quotes.ex",
+          HeringWP27.Quotes,
+          fn mod -> mod.run_dynamic(false) end
+        )
+
+      assert line_hits(report_false, "branch", dynamic_if_line, "then") == 0
+      assert line_hits(report_false, "branch", dynamic_if_line, "else") == 1
+      assert line_hits(report_false, "condition", dynamic_if_line, "false") == 1
+
+      assert_same(source, "test/fixtures/wp27_quotes.ex", HeringWP27.Quotes, fn mod ->
+        mod.run_static()
+      end)
+
+      assert {:ok, _session} =
+               Session.start_source(source, "test/fixtures/wp27_quotes.ex", strict: true)
+    end
+  end
+end

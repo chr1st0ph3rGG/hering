@@ -205,10 +205,15 @@ defmodule Hering.Instrumentation.Context do
       true ->
         case imported_resolution(ctx, name, arity) do
           :none ->
-            if name in [:if, :unless] and kernel_imported?(ctx, name, arity) do
-              :kernel_macro
-            else
-              :function
+            cond do
+              name in [:if, :unless] and kernel_imported?(ctx, name, arity) ->
+                :kernel_macro
+
+              name in [:and, :or, :&&, :||] ->
+                if kernel_imported?(ctx, name, arity), do: :kernel_macro, else: :unknown_macro
+
+              true ->
+                :function
             end
 
           other ->
@@ -225,7 +230,7 @@ defmodule Hering.Instrumentation.Context do
       target == :unknown ->
         :function
 
-      target == Kernel and name in [:if, :unless] ->
+      target == Kernel and name in [:if, :unless, :and, :or, :&&, :||] ->
         :kernel_macro
 
       Map.has_key?(ctx.modules, target) ->
@@ -415,6 +420,14 @@ defmodule Hering.Instrumentation.Context do
   end
 
   defp unwrap_head({:when, _meta, [head | _guards]}), do: unwrap_head(head)
+
+  defp unwrap_head({{:unquote, _unquote_meta, [literal]}, meta, args} = head) do
+    case unwrap_literal(literal) do
+      atom when is_atom(atom) and atom not in [nil, true, false] -> {atom, meta, args}
+      _ -> head
+    end
+  end
+
   defp unwrap_head(head), do: head
 
   defp definition_name(parent, alias_ast) do

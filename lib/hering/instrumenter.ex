@@ -245,9 +245,21 @@ defmodule Hering.Instrumenter do
     {{:__hering_literal__, meta, [payload]}, state}
   end
 
-  # Do not instrument code that is not directly executable source:
-  # quoted code, module attributes (compile-time) and guards/patterns.
-  defp walk({:quote, _meta, _args} = node, state), do: {node, state}
+  # Quoted code is data and is not a runtime site. Runtime `quote` expressions
+  # do execute their `unquote`/`unquote_splicing` arguments when the quoted
+  # AST is built, so those arguments are instrumented as normal expressions;
+  # the rest of the quoted body (including nested quotes) remains untouched.
+  defp walk({:quote, meta, args} = node, state) do
+    if is_list(args) and Context.runtime?(state.context) do
+      snapshot = Context.scope_snapshot(state.context)
+      {args, state} = walk_quoted(args, state)
+      state = %{state | context: Context.restore_scope(state.context, snapshot), tail: false}
+      {{:quote, meta, args}, state}
+    else
+      {node, state}
+    end
+  end
+
   defp walk({:@, _meta, _args} = node, state), do: {node, state}
 
   defp walk({directive, _meta, _args} = node, state)
@@ -299,7 +311,10 @@ defmodule Hering.Instrumenter do
     tail? = Map.get(state, :tail, false)
     state = %{state | tail: false}
     state = scan_guards(left, state)
-    {body, state} = walk_body(body, %{state | tail: tail?})
+
+    {body, state} =
+      with_lexical_scope(%{state | tail: tail?}, fn state -> walk_body(body, state) end)
+
     {{:->, meta, [left, body]}, %{state | tail: false}}
   end
 
@@ -413,142 +428,21 @@ defmodule Hering.Instrumenter do
     walk_compile_time_decision(node, state, "for")
   end
 
-  # strict Boolean `and` / `or`
-  defp walk({op, meta, [left, right]}, state) when op in [:and, :or] do
-    tail? = Map.get(state, :tail, false)
-    state = %{state | tail: false}
-    {line, column} = location!(meta, Atom.to_string(op))
-    {left_cond, state} = add_condition_sites(state, left)
-    {left, state} = walk(left, %{state | tail: false})
+  # Boolean operators are resolved in the lexical context first. Local or
+  # imported macros/functions shadow Kernel's operators and must never be
+  # rewritten as Kernel decisions; unknown operator contexts fail closed.
+  defp walk({op, meta, [left, right]} = node, state) when op in [:and, :or, :&&, :||] do
+    if Context.runtime?(state.context) do
+      case Context.classify_unqualified(state.context, op, 2) do
+        :kernel_macro ->
+          walk_boolean_operator(op, meta, left, right, state)
 
-    {right_cond, state} =
-      if tail? do
-        {nil, add_tail_condition_unavailable(state, right)}
-      else
-        add_condition_sites(state, right)
+        classification ->
+          walk_unqualified_call(node, op, meta, [left, right], classification, state)
       end
-
-    {right, state} = walk(right, %{state | tail: tail?})
-    state = %{state | tail: false}
-
-    right =
-      if tail? do
-        right
-      else
-        maybe_wrap_truthy(right, right_cond, line, column, state.token)
-      end
-
-    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
-    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
-
-    variable = Macro.unique_var(:hering_left, __MODULE__)
-
-    clauses =
-      case op do
-        :and ->
-          [
-            {:->, [generated: true],
-             [
-               [true],
-               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
-             ]},
-            {:->, [generated: true],
-             [
-               [false],
-               with_hits([left_cond_id(left_cond, false), skipped_id], false, state.token)
-             ]},
-            {:->, [generated: true], [[variable], bad_boolean_error(:and, variable)]}
-          ]
-
-        :or ->
-          [
-            {:->, [generated: true],
-             [
-               [true],
-               with_hits([left_cond_id(left_cond, true), skipped_id], true, state.token)
-             ]},
-            {:->, [generated: true],
-             [
-               [false],
-               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
-             ]},
-            {:->, [generated: true], [[variable], bad_boolean_error(:or, variable)]}
-          ]
-      end
-
-    {case_rewrite(left, line, column, clauses), state}
-  end
-
-  # truthy `&&` / `||`
-  defp walk({op, meta, [left, right]}, state) when op in [:&&, :||] do
-    tail? = Map.get(state, :tail, false)
-    state = %{state | tail: false}
-    {line, column} = location!(meta, Atom.to_string(op))
-    {left_cond, state} = add_condition_sites(state, left)
-    {left, state} = walk(left, %{state | tail: false})
-
-    {right_cond, state} =
-      if tail? do
-        {nil, add_tail_condition_unavailable(state, right)}
-      else
-        add_condition_sites(state, right)
-      end
-
-    {right, state} = walk(right, %{state | tail: tail?})
-    state = %{state | tail: false}
-
-    right =
-      if tail? do
-        right
-      else
-        maybe_wrap_truthy(right, right_cond, line, column, state.token)
-      end
-
-    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
-    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
-
-    variable = Macro.unique_var(:hering_left, __MODULE__)
-
-    clauses =
-      case op do
-        :&& ->
-          [
-            {:->, [generated: true],
-             [
-               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-               with_hits(
-                 [left_cond_id(left_cond, false), skipped_id],
-                 variable,
-                 state.token
-               )
-             ]},
-            {:->, [generated: true],
-             [
-               [variable],
-               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
-             ]}
-          ]
-
-        :|| ->
-          [
-            {:->, [generated: true],
-             [
-               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
-               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
-             ]},
-            {:->, [generated: true],
-             [
-               [variable],
-               with_hits(
-                 [left_cond_id(left_cond, true), skipped_id],
-                 variable,
-                 state.token
-               )
-             ]}
-          ]
-      end
-
-    {case_rewrite(left, line, column, clauses), state}
+    else
+      walk_compile_time_decision(node, state, Atom.to_string(op))
+    end
   end
 
   # `value |> if(...)`, `value |> Kernel.if(...)`, and pipes into macros are
@@ -575,7 +469,12 @@ defmodule Hering.Instrumenter do
           {line, column} = location!(clause_meta, "case clause")
           state = scan_guards(patterns, state)
           {clause_id, state} = add_site(state, "branch", line, column, "selected")
-          {body, state} = walk_body(body, %{state | tail: tail?})
+
+          {body, state} =
+            with_lexical_scope(%{state | tail: tail?}, fn state ->
+              walk_body(body, state)
+            end)
+
           state = %{state | tail: false}
 
           {{:->, clause_meta, [patterns, block(hit_call(state.token, clause_id), body)]}, state}
@@ -598,14 +497,18 @@ defmodule Hering.Instrumenter do
         {:->, clause_meta, [[condition], body]}, state ->
           {line, column} = location!(clause_meta, "cond clause")
           state = %{state | tail: false}
-          {cond_ids, state} = add_condition_sites(state, condition)
-          {condition, state} = walk(condition, %{state | tail: false})
 
-          condition = maybe_wrap_truthy(condition, cond_ids, line, column, state.token)
+          {{condition, clause_id, body}, state} =
+            with_lexical_scope(state, fn state ->
+              {cond_ids, state} = add_condition_sites(state, condition)
+              {condition, state} = walk(condition, %{state | tail: false})
 
-          {clause_id, state} = add_site(state, "branch", line, column, "selected")
-          {body, state} = walk_body(body, %{state | tail: tail?})
-          state = %{state | tail: false}
+              condition = maybe_wrap_truthy(condition, cond_ids, line, column, state.token)
+
+              {clause_id, state} = add_site(state, "branch", line, column, "selected")
+              {body, state} = walk_body(body, %{state | tail: tail?})
+              {{condition, clause_id, body}, %{state | tail: false}}
+            end)
 
           {{:->, clause_meta, [[condition], block(hit_call(state.token, clause_id), body)]},
            state}
@@ -648,11 +551,15 @@ defmodule Hering.Instrumenter do
           if Keyword.keyword?(clauses) do
             Enum.map_reduce(clauses, state, fn
               {:do, body}, state ->
-                {body, state} = walk_body(body, state)
+                {body, state} =
+                  with_lexical_scope(state, fn state -> walk_body(body, state) end)
+
                 {{:do, body}, state}
 
               {key, value}, state ->
-                {value, state} = walk(value, state)
+                {value, state} =
+                  with_lexical_scope(state, fn state -> walk(value, state) end)
+
                 {{key, value}, state}
             end)
           else
@@ -747,15 +654,21 @@ defmodule Hering.Instrumenter do
       {clauses, state} =
         Enum.map_reduce(clauses, state, fn
           {:do, body}, state ->
-            {body, state} = walk_body(body, state)
+            {body, state} =
+              with_lexical_scope(state, fn state -> walk_body(body, state) end)
+
             {{:do, body}, state}
 
           {:after, body}, state ->
-            {body, state} = walk_body(body, state)
+            {body, state} =
+              with_lexical_scope(state, fn state -> walk_body(body, state) end)
+
             {{:after, body}, state}
 
           {key, value}, state ->
-            {value, state} = walk(value, state)
+            {value, state} =
+              with_lexical_scope(state, fn state -> walk(value, state) end)
+
             {{key, value}, state}
         end)
 
@@ -781,7 +694,9 @@ defmodule Hering.Instrumenter do
 
       {clauses, state} =
         Enum.map_reduce(clauses, state, fn {key, value}, state ->
-          {value, state} = walk(value, state)
+          {value, state} =
+            with_lexical_scope(state, fn state -> walk(value, state) end)
+
           {{key, value}, state}
         end)
 
@@ -804,7 +719,9 @@ defmodule Hering.Instrumenter do
         "for comprehensions are not instrumented; reported unsupported"
       )
 
-    walk_generic(node, state)
+    with_lexical_scope(state, fn state ->
+      walk_generic(node, %{state | tail: false})
+    end)
   end
 
   # Calls are resolved in lexical/compiler context: local/imported/loaded or
@@ -919,7 +836,9 @@ defmodule Hering.Instrumenter do
         "compile-time/module-level #{construct} is not runtime-instrumented; reported unsupported"
       )
 
-    walk_generic(node, state)
+    with_lexical_scope(state, fn state ->
+      walk_generic(node, %{state | tail: false})
+    end)
   end
 
   defp walk_pipe(node, meta, left, right, state) do
@@ -959,6 +878,9 @@ defmodule Hering.Instrumenter do
           Keyword.keyword?(hd(args)) ->
         {:kernel_if, name, meta, hd(args)}
 
+      classification == :kernel_macro ->
+        {:macro, meta}
+
       classification in [:local_macro, :imported_macro] ->
         {:macro, meta}
 
@@ -983,7 +905,7 @@ defmodule Hering.Instrumenter do
           Keyword.keyword?(hd(args)) ->
         {:kernel_if, name, meta, hd(args)}
 
-      classification in [:remote_macro] ->
+      classification in [:remote_macro, :kernel_macro] ->
         {:macro, meta}
 
       classification == :unknown_macro ->
@@ -1059,6 +981,15 @@ defmodule Hering.Instrumenter do
         else
           walk_kernel_unless(meta, Enum.at(args, 0), Enum.at(args, 1), state)
         end
+
+      classification == :kernel_macro and name in [:and, :or, :&&, :||] and length(args) == 2 ->
+        walk_boolean_operator(
+          name,
+          meta,
+          Enum.at(args, 0),
+          Enum.at(args, 1),
+          state
+        )
 
       classification == :remote_macro ->
         state =
@@ -1227,12 +1158,159 @@ defmodule Hering.Instrumenter do
     end
   end
 
+  # strict Boolean `and` / `or`
+  defp walk_boolean_operator(op, meta, left, right, state) when op in [:and, :or] do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
+    {line, column} = location!(meta, Atom.to_string(op))
+    {left_cond, state} = add_condition_sites(state, left)
+    {left, state} = walk(left, %{state | tail: false})
+
+    {right_cond, state} =
+      if tail? do
+        {nil, add_tail_condition_unavailable(state, right)}
+      else
+        add_condition_sites(state, right)
+      end
+
+    {right, state} = walk(right, %{state | tail: tail?})
+    state = %{state | tail: false}
+
+    right =
+      if tail? do
+        right
+      else
+        maybe_wrap_truthy(right, right_cond, line, column, state.token)
+      end
+
+    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
+    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
+
+    variable = Macro.unique_var(:hering_left, __MODULE__)
+
+    clauses =
+      case op do
+        :and ->
+          [
+            {:->, [generated: true],
+             [
+               [true],
+               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [false],
+               with_hits([left_cond_id(left_cond, false), skipped_id], false, state.token)
+             ]},
+            {:->, [generated: true], [[variable], bad_boolean_error(:and, variable)]}
+          ]
+
+        :or ->
+          [
+            {:->, [generated: true],
+             [
+               [true],
+               with_hits([left_cond_id(left_cond, true), skipped_id], true, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [false],
+               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true], [[variable], bad_boolean_error(:or, variable)]}
+          ]
+      end
+
+    {case_rewrite(left, line, column, clauses), state}
+  end
+
+  # truthy `&&` / `||`
+  defp walk_boolean_operator(op, meta, left, right, state) when op in [:&&, :||] do
+    tail? = Map.get(state, :tail, false)
+    state = %{state | tail: false}
+    {line, column} = location!(meta, Atom.to_string(op))
+    {left_cond, state} = add_condition_sites(state, left)
+    {left, state} = walk(left, %{state | tail: false})
+
+    {right_cond, state} =
+      if tail? do
+        {nil, add_tail_condition_unavailable(state, right)}
+      else
+        add_condition_sites(state, right)
+      end
+
+    {right, state} = walk(right, %{state | tail: tail?})
+    state = %{state | tail: false}
+
+    right =
+      if tail? do
+        right
+      else
+        maybe_wrap_truthy(right, right_cond, line, column, state.token)
+      end
+
+    {evaluated_id, state} = add_site(state, "branch", line, column, "evaluated")
+    {skipped_id, state} = add_site(state, "branch", line, column, "skipped")
+
+    variable = Macro.unique_var(:hering_left, __MODULE__)
+
+    clauses =
+      case op do
+        :&& ->
+          [
+            {:->, [generated: true],
+             [
+               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+               with_hits(
+                 [left_cond_id(left_cond, false), skipped_id],
+                 variable,
+                 state.token
+               )
+             ]},
+            {:->, [generated: true],
+             [
+               [variable],
+               with_hits([left_cond_id(left_cond, true), evaluated_id], right, state.token)
+             ]}
+          ]
+
+        :|| ->
+          [
+            {:->, [generated: true],
+             [
+               [{:when, [], [variable, {:in, [], [variable, [false, nil]]}]}],
+               with_hits([left_cond_id(left_cond, false), evaluated_id], right, state.token)
+             ]},
+            {:->, [generated: true],
+             [
+               [variable],
+               with_hits(
+                 [left_cond_id(left_cond, true), skipped_id],
+                 variable,
+                 state.token
+               )
+             ]}
+          ]
+      end
+
+    {case_rewrite(left, line, column, clauses), state}
+  end
+
   # --- Decision and condition helpers -----------------------------------
+
+  defp with_lexical_scope(state, fun) do
+    snapshot = Context.scope_snapshot(state.context)
+    {result, state} = fun.(state)
+    {result, %{state | context: Context.restore_scope(state.context, snapshot)}}
+  end
 
   defp walk_branch(clauses, key, state) do
     case Keyword.fetch(clauses, key) do
-      {:ok, value} -> walk_body(value, state)
-      :error -> {nil, state}
+      {:ok, value} ->
+        with_lexical_scope(state, fn state -> walk_body(value, state) end)
+
+      :error ->
+        {nil, state}
     end
   end
 
@@ -1585,4 +1663,38 @@ defmodule Hering.Instrumenter do
   end
 
   defp alias_to_module(atom, _parent) when is_atom(atom), do: atom
+
+  defp walk_quoted({:unquote, meta, [expr]}, state) do
+    {expr, state} = walk_statement(expr, %{state | tail: false})
+    {{:unquote, meta, [expr]}, state}
+  end
+
+  defp walk_quoted({:unquote_splicing, meta, [expr]}, state) do
+    {expr, state} = walk_statement(expr, %{state | tail: false})
+    {{:unquote_splicing, meta, [expr]}, state}
+  end
+
+  defp walk_quoted({:quote, _meta, _args} = node, state), do: {node, state}
+
+  defp walk_quoted({form, meta, args}, state) when is_list(args) do
+    {form, state} = walk_quoted(form, state)
+    {args, state} = map_walk_quoted(args, state)
+    {{form, meta, args}, state}
+  end
+
+  defp walk_quoted({left, right}, state) do
+    {left, state} = walk_quoted(left, state)
+    {right, state} = walk_quoted(right, state)
+    {{left, right}, state}
+  end
+
+  defp walk_quoted(list, state) when is_list(list), do: map_walk_quoted(list, state)
+  defp walk_quoted(other, state), do: {other, state}
+
+  defp map_walk_quoted(items, state) do
+    {items, state} =
+      Enum.map_reduce(items, state, fn item, state -> walk_quoted(item, state) end)
+
+    {items, state}
+  end
 end

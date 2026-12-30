@@ -1,9 +1,10 @@
 # ADR 0004: Compiler-assisted instrumentation feasibility (WP26)
 
-- Status: proposed NO-GO for the compiler-assisted replacement; awaits owner
-  review before WP27.
+- Status: accepted NO-GO for the compiler-assisted replacement (owner accepted
+  WP26); the conservative WP27 fallback is approved and implemented.
 - Date: 2026-12-30
-- Scope: WP26 bounded research spike, independent of production compilation.
+- Scope: WP26 bounded research spike, independent of production compilation;
+  WP27 follow-up applies only the owner-approved conservative repair.
 - Tested runtimes: Elixir 1.20.5 / Erlang/OTP 28 (erts 16.4) and
   Elixir 1.18.4 / Erlang/OTP 27.3.4 (erts 15.2.7), Linux.
 - Reproducible spike: `experiments/compiler_integration/` and the command
@@ -178,6 +179,36 @@ fallback, subject to explicit owner approval of the concrete approach:
 
 This recommendation is not itself a WP27 authorization; the owner must
 approve the concrete WP27 fallback scope before implementation.
+
+## WP27 outcome (owner-approved conservative fallback)
+
+The owner accepted the NO-GO and approved the conservative source-AST repair
+rather than a compiler-assisted production rewrite. Implemented and verified
+in `test/hering/scope_operator_regression_test.exs`:
+
+- branch/clause lexical scopes are restored after `if`/`unless` arms,
+  `->`/`case`/`cond` clauses, `with`/`try`/`receive` bodies, `for` and runtime
+  `quote` traversal; branch-local imports/aliases no longer contaminate
+  sibling or subsequent calls;
+- `if`, `unless`, `and`, `or`, `&&` and `||` all go through
+  `Context.classify_unqualified`/`classify_remote` before Kernel rewriting;
+  local/imported/qualified shadowed macros fail closed untouched,
+  local/imported functions remain ordinary calls, and unresolved operators
+  with Kernel excluded are unknown/fail-closed;
+- `unquote`-defined local macro/function heads are indexed by the source
+  context;
+- runtime `unquote`/`unquote_splicing` arguments inside `quote` are
+  instrumented as executable expressions while preserving returned AST values,
+  side-effect order and static quoted-data behavior;
+- strict gate outcomes, supported completeness and exact inventory/hits are
+  asserted with baseline parity and no downgrade of previously supported
+  ordinary kernels.
+
+No `Macro.Env`/tracer transformation path was added to production; the WP26
+spike under `experiments/compiler_integration/` remains historical evidence
+of the pre-WP27 counterexamples (its defect expectations intentionally
+describe the old baseline). Tested runtime pairs and gate results are
+recorded in the WP27 handoff evidence.
 
 ## Unproven / wider integration questions
 
