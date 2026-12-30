@@ -46,6 +46,51 @@ def make_report(root: Path, source_text="defmodule Demo do\n  def run(x), do: if
     }
 
 
+def make_native(modules, *, errors=None, unmapped=None):
+    """Build a raw native :cover export from (module, file, {line: calls}) entries."""
+    module_entries = []
+    files = {}
+    coverage = {}
+    for module, path, lines in modules:
+        calls = {str(line): int(hits) for line, hits in sorted(lines.items())}
+        cov = {str(line): int(hits) > 0 for line, hits in sorted(lines.items())}
+        module_entries.append(
+            {"module": module, "file": path, "calls": calls, "coverage": cov}
+        )
+        file_calls = files.setdefault(path, {})
+        file_cov = coverage.setdefault(path, {})
+        for line, hits in sorted(lines.items()):
+            key = str(line)
+            file_calls[key] = file_calls.get(key, 0) + int(hits)
+            file_cov[key] = file_cov.get(key, False) or int(hits) > 0
+    return {
+        "schema_version": 1,
+        "tool": "erlang_cover",
+        "files": files,
+        "line_coverage": coverage,
+        "modules": module_entries,
+        "errors": [] if errors is None else errors,
+        "unmapped_modules": [] if unmapped is None else unmapped,
+    }
+
+
+def make_hering_lines(entries):
+    """Build a minimal canonical report line-sites payload from (file, line, hits)."""
+    sites = [
+        {
+            "id": f"line:{path}:{line}:1",
+            "file": path,
+            "line": line,
+            "column": 1,
+            "kind": "line",
+            "outcome": None,
+            "hits": hits,
+        }
+        for path, line, hits in entries
+    ]
+    return {"schema_version": 1, "sites": sites}
+
+
 class ValidateReportTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -287,6 +332,202 @@ class CompareLinesTests(unittest.TestCase):
         result2 = compare.compare_lines({"files": None, "unavailable_reason": "raw missing"}, {"sites": []})
         self.assertFalse(result2["available"])
         self.assertEqual(result2["reason"], "raw missing")
+
+
+class FullLineParityTests(unittest.TestCase):
+    def parity(self, native, hering, **kwargs):
+        kwargs.setdefault("test_parity", "equal")
+        return compare.full_line_parity(native, hering, **kwargs)
+
+    def test_identical_complete_inventory_including_zero_hit_lines_passes(self):
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {3: 2, 4: 0})])
+        hering = make_hering_lines([("lib/demo.ex", 3, 2), ("lib/demo.ex", 4, 0)])
+        validation = compare.validate_native_export(native)
+        self.assertTrue(validation["valid"], validation["errors"])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "pass", result["reasons"])
+        self.assertTrue(result["checks"]["oracle_evidence_valid"])
+        self.assertTrue(result["checks"]["inventory_equal"])
+        self.assertTrue(result["checks"]["covered_uncovered_equal"])
+        self.assertTrue(result["checks"]["covered_total_equal"])
+        self.assertTrue(result["checks"]["hit_counts_equal"])
+        self.assertEqual(result["native"], {"covered": 1, "total": 2, "percent": 50.0})
+        self.assertEqual(result["hering"], {"covered": 1, "total": 2, "percent": 50.0})
+        self.assertEqual(result["common_lines"], 2)
+        self.assertEqual(result["native_only"], [])
+        self.assertEqual(result["hering_only"], [])
+        self.assertEqual(result["covered_uncovered_disagreements"], [])
+        self.assertEqual(result["hit_count_disagreements"], [])
+
+    def test_equal_percentages_with_different_covered_lines_fails(self):
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {1: 1, 2: 0})])
+        hering = make_hering_lines([("lib/demo.ex", 1, 0), ("lib/demo.ex", 2, 1)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertTrue(result["checks"]["inventory_equal"])
+        self.assertTrue(result["checks"]["covered_total_equal"])
+        self.assertFalse(result["checks"]["covered_uncovered_equal"])
+        self.assertEqual(
+            [(d["line"], d["native_covered"], d["hering_covered"])
+             for d in result["covered_uncovered_disagreements"]],
+            [(1, True, False), (2, False, True)],
+        )
+
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {1: 1, 2: 0})])
+        hering = make_hering_lines(
+            [
+                ("lib/demo.ex", 1, 1),
+                ("lib/demo.ex", 2, 0),
+                ("lib/demo.ex", 3, 1),
+                ("lib/demo.ex", 4, 0),
+            ]
+        )
+        result = self.parity(native, hering)
+        self.assertEqual(result["native"]["percent"], 50.0)
+        self.assertEqual(result["hering"]["percent"], 50.0)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertTrue(result["checks"]["inventory_equal"] is False)
+        self.assertFalse(result["checks"]["covered_total_equal"])
+        self.assertEqual(result["hering_only"], [{"file": "lib/demo.ex", "line": 3}, {"file": "lib/demo.ex", "line": 4}])
+
+    def test_equal_common_lines_with_exclusive_line_still_fail(self):
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {1: 1, 2: 0})])
+        hering = make_hering_lines([("lib/demo.ex", 1, 1)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["common_lines"], 1)
+        self.assertEqual(result["native_only"], [{"file": "lib/demo.ex", "line": 2}])
+        self.assertEqual(result["hering_only"], [])
+        self.assertFalse(result["checks"]["inventory_equal"])
+        self.assertTrue(result["checks"]["covered_uncovered_equal"])
+
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {1: 1})])
+        hering = make_hering_lines([("lib/demo.ex", 1, 1), ("lib/demo.ex", 3, 0)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["common_lines"], 1)
+        self.assertEqual(result["native_only"], [])
+        self.assertEqual(result["hering_only"], [{"file": "lib/demo.ex", "line": 3}])
+        self.assertFalse(result["checks"]["inventory_equal"])
+
+    def test_equal_covered_status_but_unequal_call_counts_fails(self):
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {3: 2})])
+        hering = make_hering_lines([("lib/demo.ex", 3, 1)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertTrue(result["checks"]["inventory_equal"])
+        self.assertTrue(result["checks"]["covered_uncovered_equal"])
+        self.assertTrue(result["checks"]["covered_total_equal"])
+        self.assertFalse(result["checks"]["hit_counts_equal"])
+        self.assertEqual(
+            result["hit_count_disagreements"],
+            [{"file": "lib/demo.ex", "line": 3, "native_hits": 2, "hering_hits": 1}],
+        )
+
+    def test_missing_malformed_or_unmapped_native_evidence_is_inconclusive(self):
+        hering = make_hering_lines([("lib/demo.ex", 3, 2)])
+        valid = make_native([("Elixir.Demo", "lib/demo.ex", {3: 2})])
+        variants = [
+            {"files": None, "unavailable_reason": "missing"},
+            {"files": {"lib/demo.ex": {"3": 2}}},
+            {"files": {"lib/demo.ex": {"3": 2}}, "line_coverage": {"lib/demo.ex": {"3": True}}, "modules": valid["modules"], "errors": ["boom"], "unmapped_modules": []},
+            {"files": {"lib/demo.ex": {"3": 2}}, "line_coverage": {"lib/demo.ex": {"3": True}}, "modules": valid["modules"], "errors": [], "unmapped_modules": ["Elixir.Unmapped"]},
+            {"files": {"lib/demo.ex": {"3": -1}}, "line_coverage": {"lib/demo.ex": {"3": False}}, "modules": valid["modules"], "errors": [], "unmapped_modules": []},
+            {"files": {"lib/demo.ex": {"3": 2}}, "line_coverage": {"lib/demo.ex": {"3": 1}}, "modules": valid["modules"], "errors": [], "unmapped_modules": []},
+        ]
+        tampered_modules = copy.deepcopy(valid)
+        tampered_modules["modules"][0]["file"] = "lib/other.ex"
+        variants.append(tampered_modules)
+        tampered_aggregate = copy.deepcopy(valid)
+        tampered_aggregate["files"]["lib/demo.ex"]["3"] = 1
+        tampered_aggregate["line_coverage"]["lib/demo.ex"]["3"] = True
+        variants.append(tampered_aggregate)
+
+        for native in variants:
+            validation = compare.validate_native_export(native)
+            self.assertFalse(validation["valid"], native)
+            result = self.parity(native, hering)
+            self.assertEqual(result["verdict"], "inconclusive", native)
+            self.assertFalse(result["checks"]["oracle_evidence_valid"])
+            self.assertTrue(result["reasons"])
+            self.assertTrue(result["errors"])
+
+        malformed_hering = {"schema_version": 1, "sites": [{"kind": "line", "file": "lib/demo.ex", "line": 3, "hits": -1}]}
+        result = self.parity(valid, malformed_hering)
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertFalse(result["checks"]["hering_inventory_valid"])
+
+    def test_empty_intersection_is_not_parity_and_verified_empty_is_not_applicable(self):
+        native = make_native([("Elixir.Demo", "lib/a.ex", {1: 1})])
+        hering = make_hering_lines([("lib/b.ex", 2, 0)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["common_lines"], 0)
+        self.assertFalse(result["checks"]["inventory_equal"])
+        self.assertEqual(result["native_only"], [{"file": "lib/a.ex", "line": 1}])
+        self.assertEqual(result["hering_only"], [{"file": "lib/b.ex", "line": 2}])
+
+        empty = make_native([])
+        empty_hering = {"schema_version": 1, "sites": []}
+        result = self.parity(empty, empty_hering)
+        self.assertEqual(result["verdict"], "not_applicable")
+        self.assertFalse(result["checks"]["non_empty_inventory"])
+        self.assertIsNone(result["native"]["percent"])
+        self.assertIsNone(result["hering"]["percent"])
+
+        result = self.parity(empty, make_hering_lines([("lib/a.ex", 1, 0)]))
+        self.assertEqual(result["verdict"], "fail")
+        result = self.parity(native, empty_hering)
+        self.assertEqual(result["verdict"], "fail")
+
+    def test_unequal_or_unknown_test_events_cannot_pass(self):
+        native = make_native([("Elixir.Demo", "lib/demo.ex", {3: 2})])
+        hering = make_hering_lines([("lib/demo.ex", 3, 2)])
+        mismatch = compare.full_line_parity(native, hering, test_parity="mismatch")
+        self.assertEqual(mismatch["verdict"], "inconclusive")
+        self.assertFalse(mismatch["checks"]["test_events_equal"])
+        unknown = compare.full_line_parity(native, hering)
+        self.assertEqual(unknown["verdict"], "inconclusive")
+        self.assertIsNone(unknown["checks"]["test_events_equal"])
+        self.assertEqual(
+            compare.full_line_parity(native, hering, test_events_equal=False)["verdict"],
+            "inconclusive",
+        )
+        self.assertEqual(
+            compare.full_line_parity(native, hering, test_events_equal=True)["verdict"],
+            "pass",
+        )
+
+    def test_multiple_modules_sharing_source_line_aggregation_is_validated(self):
+        native = make_native(
+            [
+                ("Elixir.First", "lib/shared.ex", {7: 2, 8: 0}),
+                ("Elixir.Second", "lib/shared.ex", {7: 1, 8: 0}),
+            ]
+        )
+        validation = compare.validate_native_export(native)
+        self.assertTrue(validation["valid"], validation["errors"])
+        self.assertEqual(validation["module_count"], 2)
+        self.assertEqual(native["files"]["lib/shared.ex"], {"7": 3, "8": 0})
+        self.assertEqual(
+            native["line_coverage"]["lib/shared.ex"], {"7": True, "8": False}
+        )
+        hering = make_hering_lines([("lib/shared.ex", 7, 3), ("lib/shared.ex", 8, 0)])
+        result = self.parity(native, hering)
+        self.assertEqual(result["verdict"], "pass", result["reasons"])
+
+        tampered = copy.deepcopy(native)
+        tampered["files"]["lib/shared.ex"]["7"] = 2
+        validation = compare.validate_native_export(tampered)
+        self.assertFalse(validation["valid"])
+        self.assertTrue(any("aggregation mismatch" in e for e in validation["errors"]))
+        self.assertEqual(self.parity(tampered, hering)["verdict"], "inconclusive")
+
+        tampered_module = copy.deepcopy(native)
+        tampered_module["modules"][0]["coverage"]["7"] = False
+        validation = compare.validate_native_export(tampered_module)
+        self.assertFalse(validation["valid"])
+        self.assertTrue(any("coverage mismatch" in e for e in validation["errors"]))
 
 
 class SummarizeTests(unittest.TestCase):
