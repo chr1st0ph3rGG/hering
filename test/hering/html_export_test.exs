@@ -56,6 +56,7 @@ defmodule Hering.HtmlExportTest do
     html = Html.render(report, root)
     assert html == Html.render(report, root)
     assert html =~ "<title>Hering"
+    assert html =~ ~s(href="https://github.com/chr1st0ph3rGG/hering")
     refute html =~ "</script><script>window.injected"
 
     [_, json] =
