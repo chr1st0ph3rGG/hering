@@ -38,6 +38,25 @@ defmodule Hering.Instrumentation.ModulePath do
   end
 
   @doc false
+  @spec impl_modules(module() | nil, Macro.t(), keyword()) :: [module()]
+  def impl_modules(parent, proto_ast, opts) when is_list(opts) do
+    protocol = definition(parent, proto_ast)
+
+    opts
+    |> impl_types()
+    |> Enum.map(fn type_ast ->
+      type = definition(parent, type_ast)
+
+      if valid_module?(protocol) and valid_module?(type) do
+        Module.concat([protocol, type])
+      else
+        nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc false
   @spec definition(module() | nil, Macro.t()) :: module() | nil
   def definition(parent, ast) do
     case unwrap_literal(unwrap_block(ast)) do
@@ -104,21 +123,7 @@ defmodule Hering.Instrumentation.ModulePath do
 
   defp collect_modules({:defimpl, _meta, [proto_ast, opts, body]}, acc, parent) do
     protocol = definition(parent, proto_ast)
-
-    impl_modules =
-      opts
-      |> impl_types()
-      |> Enum.map(fn type_ast ->
-        type = definition(parent, type_ast)
-
-        if valid_module?(protocol) and valid_module?(type) do
-          Module.concat([protocol, type])
-        else
-          nil
-        end
-      end)
-      |> Enum.reject(&is_nil/1)
-
+    impl_modules = impl_modules(parent, proto_ast, opts)
     acc = Enum.reduce(impl_modules, acc, fn name, acc -> [name | acc] end)
     collect_modules(body, acc, List.first(impl_modules) || parent || protocol)
   end

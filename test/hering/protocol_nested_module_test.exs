@@ -1,3 +1,7 @@
+defmodule HeringWP38Fixtures.CustomIfFunction do
+  def unquote(:if)(condition, clauses), do: {:wp38_function_if, condition, clauses}
+end
+
 defmodule Hering.ProtocolNestedModuleTest do
   use ExUnit.Case, async: false
 
@@ -54,6 +58,19 @@ defmodule Hering.ProtocolNestedModuleTest do
     end
   end
 
+  defp compiled_modules(source, modules) do
+    purge_modules(modules)
+
+    try do
+      source
+      |> Code.compile_string("wp38_compile_names.ex")
+      |> Enum.map(fn {module, _binary} -> module end)
+      |> Enum.sort()
+    after
+      purge_modules(modules)
+    end
+  end
+
   defp line_of(source, snippet) do
     case source
          |> String.split("\n")
@@ -69,6 +86,10 @@ defmodule Hering.ProtocolNestedModuleTest do
     |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line and &1["outcome"] == outcome))
     |> Enum.map(&Map.get(counts, &1["id"], 0))
     |> Enum.sum()
+  end
+
+  defp sites_on_line(sites, kind, line) do
+    Enum.filter(sites, &(&1["kind"] == kind and &1["line"] == line))
   end
 
   defp unsupported_lines(instrumented, kind, reason_substring) do
@@ -148,6 +169,139 @@ defmodule Hering.ProtocolNestedModuleTest do
     assert site_hits(instrumented.sites, counts, "condition", line, "true") == 1
     assert site_hits(instrumented.sites, counts, "condition", line, "false") == 1
     assert instrumented.unsupported == []
+  end
+
+  test "defimpl local macro retains raw arguments" do
+    source = """
+    defprotocol HeringWP38.LocalMacroProtocol do
+      def run(value)
+    end
+
+    defimpl HeringWP38.LocalMacroProtocol, for: Integer do
+      defmacrop raw_shape(ast) do
+        case ast do
+          {:&&, _, _} -> :raw_andand
+          _ -> :rewritten
+        end
+      end
+
+      def run(value), do: raw_shape(value && :rhs)
+    end
+    """
+
+    modules = [HeringWP38.LocalMacroProtocol, HeringWP38.LocalMacroProtocol.Integer]
+
+    macro_line = line_of(source, "defmacrop raw_shape")
+    run_line = line_of(source, "def run(value), do: raw_shape")
+
+    run = fn ->
+      apply(HeringWP38.LocalMacroProtocol.Integer, :run, [true])
+    end
+
+    expected = baseline(source, modules, run)
+    assert expected == {:ok, :raw_andand}
+    assert compiled_modules(source, modules) == Enum.sort(modules)
+
+    {actual, instrumented, _counts} =
+      instrumented(source, "test/fixtures/wp38_defimpl_local_macro.ex", run)
+
+    assert actual == expected
+    assert actual == {:ok, :raw_andand}
+    assert HeringWP38.LocalMacroProtocol.Integer in instrumented.modules
+    assert HeringWP38.LocalMacroProtocol.Integer in compiled_modules(source, modules)
+
+    assert macro_line > 0 and run_line > macro_line
+    assert sites_on_line(instrumented.sites, "branch", run_line) == []
+    assert sites_on_line(instrumented.sites, "condition", run_line) == []
+
+    assert unsupported_lines(instrumented, "branch", "macro definitions") == [macro_line]
+    assert unsupported_lines(instrumented, "branch", "macro expansion") == [run_line]
+    assert instrumented.completeness["branch"] == "incomplete"
+    assert instrumented.completeness["condition"] == "unknown"
+  end
+
+  test "defimpl scope is independent of sibling implementations" do
+    source = """
+    defprotocol HeringWP38.ScopeProtocol do
+      def run(value)
+    end
+
+    defimpl HeringWP38.ScopeProtocol, for: Integer do
+      import Kernel, except: [if: 2]
+      import HeringWP38Fixtures.CustomIfFunction, only: [if: 2]
+
+      def run(value), do: if(value, do: :integer_yes, else: :integer_no)
+    end
+
+    defimpl HeringWP38.ScopeProtocol, for: Float do
+      def run(value), do: if(value > 0, do: :float_pos, else: :float_neg)
+    end
+
+    defimpl HeringWP38.ScopeProtocol, for: [Atom, BitString] do
+      def run(value), do: {:multi, value}
+    end
+    """
+
+    expected_modules = [
+      HeringWP38.ScopeProtocol,
+      HeringWP38.ScopeProtocol.Integer,
+      HeringWP38.ScopeProtocol.Float,
+      HeringWP38.ScopeProtocol.Atom,
+      HeringWP38.ScopeProtocol.BitString
+    ]
+
+    compiled_names = compiled_modules(source, expected_modules)
+    assert compiled_names == Enum.sort(expected_modules)
+
+    integer_line = line_of(source, "def run(value), do: if(value,")
+    float_line = line_of(source, "def run(value), do: if(value > 0")
+    multi_line = line_of(source, "def run(value), do: {:multi, value}")
+
+    run = fn ->
+      {
+        apply(HeringWP38.ScopeProtocol.Integer, :run, [true]),
+        apply(HeringWP38.ScopeProtocol.Float, :run, [1.0]),
+        apply(HeringWP38.ScopeProtocol.Float, :run, [-1.0]),
+        apply(HeringWP38.ScopeProtocol.Atom, :run, [:atom]),
+        apply(HeringWP38.ScopeProtocol.BitString, :run, ["bits"])
+      }
+    end
+
+    expected = baseline(source, expected_modules, run)
+
+    assert expected ==
+             {:ok,
+              {
+                {:wp38_function_if, true, [do: :integer_yes, else: :integer_no]},
+                :float_pos,
+                :float_neg,
+                {:multi, :atom},
+                {:multi, "bits"}
+              }}
+
+    {actual, instrumented, counts} =
+      instrumented(source, "test/fixtures/wp38_defimpl_sibling_scope.ex", run)
+
+    assert actual == expected
+    assert Enum.sort(instrumented.modules) == compiled_names
+    assert instrumented.unsupported == []
+
+    {:ok, ast} = Code.string_to_quoted(source, columns: true)
+    assert Enum.sort(Map.keys(Context.initial(ast).modules)) == compiled_names
+
+    assert sites_on_line(instrumented.sites, "branch", integer_line) == []
+    assert sites_on_line(instrumented.sites, "condition", integer_line) == []
+    assert sites_on_line(instrumented.sites, "branch", multi_line) == []
+    assert sites_on_line(instrumented.sites, "condition", multi_line) == []
+
+    assert site_hits(instrumented.sites, counts, "branch", float_line, "then") == 1
+    assert site_hits(instrumented.sites, counts, "branch", float_line, "else") == 1
+    assert site_hits(instrumented.sites, counts, "condition", float_line, "true") == 1
+    assert site_hits(instrumented.sites, counts, "condition", float_line, "false") == 1
+
+    ids = Enum.map(instrumented.sites, & &1["id"])
+    assert length(ids) == length(Enum.uniq(ids))
+    assert length(sites_on_line(instrumented.sites, "function", multi_line)) == 1
   end
 
   test "protocol definitions and implementations are accepted and instrumented" do

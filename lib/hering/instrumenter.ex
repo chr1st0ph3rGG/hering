@@ -649,7 +649,22 @@ defmodule Hering.Instrumenter do
 
   defp walk({:defimpl, meta, [proto_ast, opts, body]}, state)
        when is_list(opts) and is_list(body) do
+    parent_scope = Context.scope_snapshot(state.context)
+
+    impl_modules =
+      ModulePath.impl_modules(state.context.current_module, proto_ast, opts)
+
+    state =
+      case List.first(impl_modules) do
+        module when is_atom(module) and not is_nil(module) ->
+          %{state | context: Context.enter_module(state.context, module)}
+
+        _other ->
+          state
+      end
+
     {body, state} = walk(body, state)
+    state = %{state | context: Context.restore_scope(state.context, parent_scope)}
     {{:defimpl, meta, [proto_ast, opts, body]}, state}
   end
 
