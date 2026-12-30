@@ -334,4 +334,108 @@ defmodule Hering.MergeTest do
     no_provenance = report(base_sites(1, 0, 1))
     assert {:error, {:provenance_mismatch, "provenance"}} = Merge.merge([shard1, no_provenance])
   end
+
+  describe "build metadata merge" do
+    test "identical build metadata is preserved independently of shard order" do
+      scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+      build = merge_build_identity()
+
+      shard1 =
+        report(base_sites(1, 0, 1)) |> Report.put_provenance(scope) |> Report.put_build(build)
+
+      shard2 =
+        report(base_sites(0, 1, 1)) |> Report.put_provenance(scope) |> Report.put_build(build)
+
+      assert {:ok, forward} = Merge.merge([shard1, shard2])
+      assert {:ok, reverse} = Merge.merge([shard2, shard1])
+      assert forward == reverse
+      assert forward["build"] == build
+    end
+
+    test "legacy shards without build remain compatible" do
+      scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+
+      shard1 = report(base_sites(1, 0, 1)) |> Report.put_provenance(scope)
+      shard2 = report(base_sites(0, 1, 1)) |> Report.put_provenance(scope)
+
+      assert {:ok, merged} = Merge.merge([shard1, shard2])
+      refute Map.has_key?(merged, "build")
+    end
+
+    test "mismatched or mixed build metadata fails closed deterministically" do
+      scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+      build = merge_build_identity()
+      base = report(base_sites(1, 0, 1)) |> Report.put_provenance(scope)
+
+      runtime_changed =
+        merge_build_identity(
+          runtime: Map.put(build["context"]["runtime"], "elixir", "0.0.0-test")
+        )
+
+      assert {:error, {:build_mismatch, "runtime"}} =
+               Merge.merge([
+                 Report.put_build(base, build),
+                 Report.put_build(base, runtime_changed)
+               ])
+
+      hering_changed =
+        merge_build_identity(hering: Map.put(build["context"]["hering"], "version", "999.0.0"))
+
+      assert {:error, {:build_mismatch, "hering"}} =
+               Merge.merge([
+                 Report.put_build(base, build),
+                 Report.put_build(base, hering_changed)
+               ])
+
+      lock_changed =
+        merge_build_identity(
+          lock: %{
+            "status" => "present",
+            "sha256" => String.duplicate("a", 64),
+            "path_dependencies_untracked" => false
+          }
+        )
+
+      assert {:error, {:build_mismatch, "lock"}} =
+               Merge.merge([Report.put_build(base, build), Report.put_build(base, lock_changed)])
+
+      config_changed =
+        merge_build_identity(
+          mix_config: %{
+            deps: [],
+            elixirc_options: [debug_info: false],
+            erlc_options: [],
+            consolidate_protocols: true
+          }
+        )
+
+      assert {:error, {:build_mismatch, "compile_config"}} =
+               Merge.merge([
+                 Report.put_build(base, build),
+                 Report.put_build(base, config_changed)
+               ])
+
+      assert {:error, {:build_mismatch, "build"}} =
+               Merge.merge([Report.put_build(base, build), base])
+
+      malformed = Map.put(base, "build", Map.put(build, "fingerprint", String.duplicate("0", 64)))
+
+      assert {:error, {:invalid_report, _message}} = Merge.merge([malformed])
+    end
+  end
+
+  defp merge_build_identity(opts \\ []) do
+    defaults = [
+      project_root: System.tmp_dir!(),
+      mix_config: %{
+        deps: [],
+        elixirc_options: [debug_info: true],
+        erlc_options: [],
+        consolidate_protocols: true
+      },
+      lock: %{"status" => "absent", "path_dependencies_untracked" => false}
+    ]
+
+    Report.build_identity(Keyword.merge(defaults, opts))
+  end
 end

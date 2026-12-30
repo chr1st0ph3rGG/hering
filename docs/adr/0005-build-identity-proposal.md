@@ -1,10 +1,11 @@
-# ADR 0005: Build identity proposal (WP33)
+# ADR 0005: Build identity (WP33)
 
-- Status: proposed — owner approval required before schema, merge, gate or CLI
-  changes.
+- Status: accepted — owner approved the recommended design (optional top-level
+  `"build"` schema v1, default emission, opt-in strict build freshness gate/CLI,
+  fail-closed path-dependency/mismatch policy). Implemented in `Report`,
+  `MixAdapter`, `Merge`, `Gate` and `mix hering.gate`.
 - Date: 2026-12-30
-- Scope: WP33 design/decision only; no production schema, merge policy, gate
-  policy or CLI change is made by this commit.
+- Scope: bounded build-context identity; not a proof of reproducible builds.
 - Depends: WP21 provenance/source verification and WP32 diff authenticity.
 - Evidence (ignored): `.hering/evidence/wp33/` (`demo_result.json`,
   `demo_run.log`, `verify_cross.log`, `probe.py`) and `.hering/evidence/WP33.md`.
@@ -221,9 +222,24 @@ claiming freshness or equality.
 - focused tests in `report_test.exs`, `merge_test.exs`, `gate_test.exs`, then
   full ordinary gates on both runtime pairs.
 
-## Approval requested
+## Approval and implementation outcome
 
-Please approve or adjust: metadata placement (A/B/C), default emission,
-strict gate/CLI naming and path-dependency policy, merge error term, and the
-required field set/allowlists above. Until approved, WP33 remains a
-documentation/decision-only change and no build-freshness claim is made.
+The owner approved the recommended design ("passt! do it"). Implemented:
+
+- optional top-level report `"build"` schema v1 (report/provenance
+  `schema_version` remain 1; snapshot identity and legacy reports unchanged);
+- `Report.build_identity/1` capture, `Report.put_build/2`,
+  `Report.normalize_build_identity!/1`, and `Report.verify_build/2` (missing/
+  unavailable/mismatch fail closed; path dependencies untracked fail closed);
+- `MixAdapter`/`mix hering` reports emit build metadata by default (manual
+  legacy state without captured build remains legacy/no build);
+- `Merge.merge/1` preserves identical build metadata, accepts legacy no-build
+  shards, and rejects mixed/mismatched build metadata with
+  `{:build_mismatch, field}`;
+- opt-in Gate policy `require_build_freshness: true` and CLI
+  `--require-build-freshness` (requires `--source-root` and the current Mix
+  project at that root); provenance failures `build_missing`,
+  `build_unavailable`, `build_mismatch`; default Gate behavior unchanged.
+
+These are implemented and covered by focused tests; independent review and the
+ordinary gates remain required. No reproducible-build proof is claimed.

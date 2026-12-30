@@ -17,6 +17,9 @@ defmodule Mix.Tasks.Hering.Gate do
       at DIR; require either this or `--snapshot` (strict freshness)
     * `--snapshot ID` - verify the report against an explicit immutable
       snapshot identity; require either this or `--source-root`
+    * `--require-build-freshness` - additionally require matching optional
+      report `"build"` metadata against the current trusted build context;
+      requires `--source-root` and the current Mix project at that root
     * `--json PATH` - write the machine-readable gate result
 
   Exit codes: `0` gate passed, `3` gate failed (including stale or
@@ -49,6 +52,7 @@ defmodule Mix.Tasks.Hering.Gate do
           no_strict_unsupported: :boolean,
           source_root: :string,
           snapshot: :string,
+          require_build_freshness: :boolean,
           min_line: :string,
           min_statement: :string,
           min_function: :string,
@@ -61,13 +65,16 @@ defmodule Mix.Tasks.Hering.Gate do
     json_path = opts[:json]
     source_root = opts[:source_root]
     snapshot = opts[:snapshot]
+    require_build_freshness = Keyword.get(opts, :require_build_freshness, false)
 
     if invalid != [] or rest != [] or not is_binary(report_path) or
          (is_nil(source_root) and is_nil(snapshot)) or
          (not is_nil(source_root) and source_root == "") or
-         (not is_nil(snapshot) and snapshot == "") do
+         (not is_nil(snapshot) and snapshot == "") or
+         (require_build_freshness and
+            (is_nil(source_root) or source_root == "")) do
       Mix.raise(
-        "usage: mix hering.gate --report FILE --source-root DIR | --snapshot ID [--min-line PCT ...] [--allow-zero] [--json PATH]"
+        "usage: mix hering.gate --report FILE --source-root DIR | --snapshot ID [--require-build-freshness] [--min-line PCT ...] [--allow-zero] [--json PATH]"
       )
     end
 
@@ -89,7 +96,8 @@ defmodule Mix.Tasks.Hering.Gate do
       allow_zero_denominator: Keyword.get(opts, :allow_zero, false),
       source_root: source_root,
       snapshot: snapshot,
-      require_freshness: true
+      require_freshness: true,
+      require_build_freshness: require_build_freshness
     }
 
     outcome =

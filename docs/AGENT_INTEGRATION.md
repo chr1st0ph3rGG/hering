@@ -37,17 +37,24 @@ See [ADR 0004](adr/0004-compiler-assisted-instrumentation.md) and the
    `Report.verify_snapshot(report, identity)`; fresh reports pass, while
    missing provenance, modified/added/removed sources, different target trees,
    wrong instrumentation identity, symlink sources and invalid roots fail closed.
-   This is source/scope freshness, not full build freshness: actual tool revision,
-   runtime, dependencies and effective compile-time inputs are not all included.
+   This is source/scope freshness, not full build freshness by itself.
    `Report.instrumentation_identity/0` is a static compatibility descriptor, not
-   a resolved Hering revision or code digest. An immutable snapshot identity
-   verifies the report's target snapshot only; it does not authenticate arbitrary
-   supplied diff text. WP33 reproduces build-context drift (mix.lock/deps,
-   compile options, Elixir/OTP, Hering implementation) that leaves the source
-   snapshot identical; the bounded build-identity design is a proposal awaiting
-   owner approval in
-   [`docs/adr/0005-build-identity-proposal.md`](adr/0005-build-identity-proposal.md)
-   and is not implemented or claimed as build freshness yet. With `source_root`,
+   a resolved Hering revision or code digest. Reports produced by `MixAdapter`
+   and `mix hering` also include optional top-level `"build"` metadata (schema
+   version 1), captured by `Report.build_identity/1`: runtime versions, Hering
+   version plus source-code digest, a safe canonical dependency-lock projection
+   (`present`/`absent`/`unavailable` distinguished; URLs/raw entries/paths
+   excluded; path dependencies flagged untracked), and an allowlisted
+   compile-config digest (no raw config/secrets/absolute paths), bound by a
+   canonical fingerprint. `Report.put_build/2` attaches it and
+   `Report.verify_build/2` compares it separately from source/snapshot identity
+   (missing -> `missing_build_identity`; unavailable/untracked -> `build_unavailable`;
+   first mismatch -> `build_mismatch`). This is a bounded fingerprint, not a
+   reproducible-build proof; legacy reports without `"build"` remain valid and
+   snapshot identity is unchanged. An immutable snapshot identity verifies the
+   report's target snapshot only; it does not authenticate arbitrary supplied
+   diff text, and snapshot-only evaluation cannot validate build context. With
+   `source_root`,
    changed-line evaluation additionally compares hunk new-side content and line
    numbers against the verified target bytes; changed-line mapping is
    conservative and fails closed on unclassified executable changes (WP32).
@@ -106,6 +113,14 @@ See [ADR 0004](adr/0004-compiler-assisted-instrumentation.md) and the
    symlink or unverifiable reports fail closed as a gate failure (exit `3`)
    with a `provenance` failure and no PASSED line. The API equivalents are the
    `source_root`, `snapshot` and `require_freshness` fields in the Gate policy.
+   Opt-in `--require-build-freshness` (policy
+   `require_build_freshness: true`) additionally requires `--source-root` with
+   the current Mix project at that root and compares optional report `"build"`
+   metadata against the current trusted runtime/Hering/lock/compile-config
+   context; missing, unavailable, untracked path-dependency or mismatched build
+   evidence fails closed as a provenance failure (`build_missing`,
+   `build_unavailable`, `build_mismatch`). Snapshot-only cannot validate build
+   context; default gate behavior is unchanged when the flag is absent.
 
    Exit codes are distinct:
 
@@ -156,8 +171,10 @@ Every gate input is validated through `Hering.Report.validate!/1` before any
 policy arithmetic:
 
 - all schema-v1 top-level fields are required (`schema_version`, `files`,
-  `sites`, `unsupported`, `excluded`, `summary`, `completeness`); the optional
-  adapter `"result"` key is preserved but never used as coverage evidence.
+  `sites`, `unsupported`, `excluded`, `summary`, `completeness`); optional
+  adapter `"result"` and optional `"provenance"`/`"build"` keys are validated
+  and preserved (`"result"` is never used as coverage evidence; malformed
+  build fingerprints/shapes are rejected).
   `schema_version` remains `1`; this in-development schema adaptation adds the
   mandatory `completeness` field rather than introducing a new version, so
   older reports missing it are rejected as malformed metadata;
@@ -199,8 +216,10 @@ cannot be disproved by validating JSON alone.
      contradicted completeness metadata is rejected too. Provenance is
      preserved when all shards agree and mismatched provenance/config/scope or
      mixed presence (`{:provenance_mismatch, field}`) is rejected even when
-     site IDs match. Merge output is independent of shard order and drops the
-     adapter-only `result` key.
+     site IDs match. Optional build metadata is preserved when all shards agree
+     and identical, legacy all-absent shards still merge, and mixed/mismatched
+     build context fails closed with `{:build_mismatch, field}`. Merge output is
+     independent of shard order and drops the adapter-only `result` key.
    - `Hering.Diff.evaluate/2` and `evaluate/3` (options:
      `out_of_scope_paths: [binary()]`, `source_root: path`, `snapshot: id`)
      require a target snapshot identity: pass `source_root: DIR` to verify the

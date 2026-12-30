@@ -4,6 +4,7 @@ defmodule Hering.ReportTest do
   alias Hering.{MixAdapter, Report, Runtime, Session, Site}
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
+  @complete_build_metrics Map.new(~w(line statement function branch condition), &{&1, "complete"})
 
   defp site(attrs) do
     Map.merge(
@@ -638,6 +639,223 @@ defmodule Hering.ReportTest do
       contradicted = Map.put(unsupported_report, "completeness", complete_map())
       assert_invalid_report(contradicted, ~r/contradictory completeness/i)
     end
+  end
+
+  describe "build identity and build freshness" do
+    test "same inputs produce stable deterministic build identity without raw secrets/paths" do
+      lock_one = """
+      %{
+        "alpha" => {:hex, :alpha, "1.2.3", "alpha_checksum_secret", [:mix], [:beta], "hexpm", "alpha_inner"},
+        "beta" => {:git, "https://user:TOKEN_ONE@example.invalid/beta.git", "abc123", []}
+      }
+      """
+
+      lock_two = """
+      %{
+        "beta" => {:git, "https://user:TOKEN_TWO@other.invalid/beta.git", "abc123", []},
+        "alpha" => {:hex, :alpha, "1.2.3", "alpha_checksum_secret", [:mix], [:beta], "hexpm", "alpha_inner"}
+      }
+      """
+
+      root_one = build_root("stable_one", lock_one)
+      root_two = build_root("stable_two", lock_two)
+
+      config_one = %{
+        deps: [],
+        elixirc_options: [debug_info: true, docs: false],
+        erlc_options: [],
+        consolidate_protocols: true
+      }
+
+      config_two = %{
+        consolidate_protocols: true,
+        erlc_options: [],
+        elixirc_options: [docs: false, debug_info: true],
+        deps: []
+      }
+
+      first = Report.build_identity(project_root: root_one, mix_config: config_one)
+      repeated = Report.build_identity(project_root: root_one, mix_config: config_one)
+      reordered = Report.build_identity(project_root: root_two, mix_config: config_two)
+
+      assert first == repeated
+      assert first == reordered
+      assert first["schema_version"] == 1
+      assert Regex.match?(~r/\A[0-9a-f]{64}\z/, first["fingerprint"])
+      assert first["context"]["lock"]["status"] == "present"
+      assert first["context"]["lock"]["path_dependencies_untracked"] == false
+      assert first["context"]["compile_config"]["status"] == "available"
+      assert first["context"]["runtime"]["elixir"] == System.version()
+      assert first["context"]["hering"]["name"] == "hering"
+
+      serialized = JSON.encode!(first)
+      refute serialized =~ "TOKEN_ONE"
+      refute serialized =~ "TOKEN_TWO"
+      refute serialized =~ "example.invalid"
+      refute serialized =~ "alpha_checksum_secret"
+      refute serialized =~ "debug_info"
+      refute serialized =~ root_one
+      refute serialized =~ root_two
+      refute serialized =~ "mix.lock"
+    end
+
+    test "changed runtime, hering, lock or compile config is a deterministic mismatch" do
+      root = build_root("mismatch", nil)
+      config = build_config()
+      identity = Report.build_identity(project_root: root, mix_config: config)
+      report = legacy_report() |> Report.put_build(identity)
+
+      assert Report.verify_build(report, identity) == :ok
+
+      runtime_changed =
+        Report.build_identity(
+          project_root: root,
+          mix_config: config,
+          runtime: Map.put(identity["context"]["runtime"], "elixir", "0.0.0-test")
+        )
+
+      assert Report.verify_build(report, runtime_changed) ==
+               {:error, {:build_mismatch, "runtime"}}
+
+      hering_changed =
+        Report.build_identity(
+          project_root: root,
+          mix_config: config,
+          hering: Map.put(identity["context"]["hering"], "version", "999.0.0")
+        )
+
+      assert Report.verify_build(report, hering_changed) ==
+               {:error, {:build_mismatch, "hering"}}
+
+      config_changed =
+        Report.build_identity(
+          project_root: root,
+          mix_config: Map.put(config, :elixirc_options, debug_info: false)
+        )
+
+      refute config_changed == identity
+
+      assert Report.verify_build(report, config_changed) ==
+               {:error, {:build_mismatch, "compile_config"}}
+
+      locked_root =
+        build_root(
+          "mismatch_locked",
+          ~s(%{"dep" => {:hex, :dep, "1.0.0", "checksum", [:mix], [], "hexpm", "inner"}}\n)
+        )
+
+      lock_changed = Report.build_identity(project_root: locked_root, mix_config: config)
+      assert lock_changed["context"]["lock"]["status"] == "present"
+      assert Report.verify_build(report, lock_changed) == {:error, {:build_mismatch, "lock"}}
+    end
+
+    test "legacy, unavailable, untracked path deps and fingerprint tampering fail closed" do
+      root = build_root("unavailable", nil)
+      config = build_config()
+      identity = Report.build_identity(project_root: root, mix_config: config)
+      report = legacy_report() |> Report.put_build(identity)
+
+      legacy = legacy_report()
+      assert Report.verify_build(legacy, identity) == {:error, :missing_build_identity}
+
+      compile_unavailable =
+        Report.build_identity(
+          project_root: root,
+          mix_config: config,
+          compile_config: %{"status" => "unavailable", "reason" => "not_a_mix_project"}
+        )
+
+      unavailable_report = legacy_report() |> Report.put_build(compile_unavailable)
+
+      assert Report.verify_build(unavailable_report, identity) ==
+               {:error, {:build_unavailable, "compile_config", "not_a_mix_project"}}
+
+      assert Report.verify_build(report, compile_unavailable) ==
+               {:error, {:build_unavailable, "compile_config", "not_a_mix_project"}}
+
+      path_config = Map.put(config, :deps, local_dep: [path: "/tmp/very/secret/path"])
+      path_identity = Report.build_identity(project_root: root, mix_config: path_config)
+
+      assert path_identity["context"]["lock"] == %{
+               "status" => "absent",
+               "path_dependencies_untracked" => true
+             }
+
+      refute JSON.encode!(path_identity) =~ "/tmp/very/secret/path"
+      path_report = legacy_report() |> Report.put_build(path_identity)
+
+      assert Report.verify_build(path_report, path_identity) ==
+               {:error, {:build_unavailable, "lock", "path_dependencies_untracked"}}
+
+      malformed = Map.put(identity, "fingerprint", String.duplicate("0", 64))
+
+      assert_raise ArgumentError, ~r/fingerprint does not match/, fn ->
+        Report.put_build(legacy_report(), malformed)
+      end
+
+      assert_raise ArgumentError, ~r/fingerprint does not match/, fn ->
+        Report.validate!(Map.put(report, "build", malformed))
+      end
+
+      parsed_lock_root =
+        build_root("parse_failed", "%{\"dep\" => bad_call(\"secret\")}\n")
+
+      parse_failed = Report.build_identity(project_root: parsed_lock_root, mix_config: config)
+      assert parse_failed["context"]["lock"]["status"] == "unavailable"
+      assert parse_failed["context"]["lock"]["reason"] == "unsupported_lock_format"
+      refute JSON.encode!(parse_failed) =~ "secret"
+    end
+
+    test "put_build preserves legacy validation and source snapshot identity" do
+      legacy = legacy_report()
+      snapshot = Report.snapshot_identity(legacy)
+
+      identity =
+        Report.build_identity(
+          project_root: build_root("snapshot", nil),
+          mix_config: build_config()
+        )
+
+      with_build = Report.put_build(legacy, identity)
+
+      assert with_build["build"] == identity
+      assert Report.snapshot_identity(with_build) == snapshot
+      assert Report.validate!(with_build)["build"] == identity
+      assert Map.delete(Report.validate!(legacy), "build") == legacy
+    end
+
+    test "default capture resolves the current Mix project config for its root" do
+      identity = Report.build_identity(project_root: File.cwd!())
+      assert identity["context"]["compile_config"]["status"] == "available"
+    end
+  end
+
+  defp build_config do
+    %{
+      deps: [],
+      elixirc_options: [debug_info: true],
+      erlc_options: [],
+      consolidate_protocols: true
+    }
+  end
+
+  defp build_root(name, lock_content) do
+    dir =
+      Path.join(System.tmp_dir!(), "hering_build_#{name}_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    if is_binary(lock_content) do
+      File.write!(Path.join(dir, "mix.lock"), lock_content)
+    end
+
+    dir
+  end
+
+  defp legacy_report do
+    Report.build([@demo_file], [], [], [], @complete_build_metrics)
+    |> Report.put_provenance(%{"mode" => "files", "files" => [@demo_file["path"]]})
   end
 
   describe "shared finalizer parity" do

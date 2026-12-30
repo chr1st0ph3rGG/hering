@@ -163,8 +163,7 @@ defmodule Hering.MixAdapter do
               Map.get(state, :excluded, []),
               completeness,
               snapshot,
-              provenance: scope,
-              active_writers: meta.active_writers
+              finalize_options(state, scope, meta.active_writers)
             )
 
           output = Keyword.get(opts, :output, "cover")
@@ -193,6 +192,15 @@ defmodule Hering.MixAdapter do
 
   # --- Worker compiler integration --------------------------------------
 
+  defp finalize_options(state, scope, active_writers) do
+    base = [provenance: scope, active_writers: active_writers]
+
+    case Map.get(state, :build) do
+      build when is_map(build) -> [{:build, build} | base]
+      _other -> base
+    end
+  end
+
   defp prepare_project(config) do
     with {:ok, sources} <- collect_sources(config),
          {:ok, scope} <- provenance_scope(config),
@@ -201,6 +209,12 @@ defmodule Hering.MixAdapter do
          {:ok, instrumented, excluded, skipped} <-
            instrument_sources(sources, token, module_index),
          {:ok, uninstrumented} <- parse_skipped_sources(skipped) do
+      build =
+        Report.build_identity(
+          project_root: project_root(),
+          mix_config: config
+        )
+
       {:ok,
        %{
          sources: sources,
@@ -208,8 +222,16 @@ defmodule Hering.MixAdapter do
          uninstrumented: uninstrumented,
          excluded: excluded,
          token: token,
-         scope: scope
+         scope: scope,
+         build: build
        }}
+    end
+  end
+
+  defp project_root do
+    case Mix.Project.project_file() do
+      path when is_binary(path) -> path |> Path.expand() |> Path.dirname()
+      _other -> File.cwd!()
     end
   end
 
@@ -274,6 +296,7 @@ defmodule Hering.MixAdapter do
       files: Enum.map(prepared.sources, & &1.file_entry),
       excluded: prepared.excluded,
       scope: prepared.scope,
+      build: Map.get(prepared, :build),
       completeness: aggregate_completeness(prepared.instrumented, prepared.excluded)
     }
   end
