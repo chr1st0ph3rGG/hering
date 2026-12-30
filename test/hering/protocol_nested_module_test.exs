@@ -2,6 +2,7 @@ defmodule Hering.ProtocolNestedModuleTest do
   use ExUnit.Case, async: false
 
   alias Hering.{Instrumenter, Runtime}
+  alias Hering.Instrumentation.Context
 
   defp capture(fun) do
     {:ok, fun.()}
@@ -99,6 +100,54 @@ defmodule Hering.ProtocolNestedModuleTest do
 
     assert HeringTestNested.Outer in compiled
     assert HeringTestNested.Outer.Inner in compiled
+  end
+
+  test "nested __MODULE__ module names resolve relative to the enclosing module" do
+    source = """
+    defmodule HeringModulePath.Outer do
+      defmodule __MODULE__.Child do
+        def guard(x), do: if(x > 0, do: :pos, else: :neg)
+      end
+
+      defmodule __MODULE__.Nested.Grand do
+        def value, do: :grand
+      end
+    end
+    """
+
+    modules = [
+      HeringModulePath.Outer,
+      HeringModulePath.Outer.Child,
+      HeringModulePath.Outer.Nested.Grand
+    ]
+
+    run = fn ->
+      {
+        HeringModulePath.Outer.Child.guard(1),
+        HeringModulePath.Outer.Child.guard(-1),
+        HeringModulePath.Outer.Nested.Grand.value()
+      }
+    end
+
+    expected = baseline(source, modules, run)
+
+    {actual, instrumented, counts} =
+      instrumented(source, "test/fixtures/wp35_module_path.ex", run)
+
+    assert actual == expected
+    assert {:ok, {:pos, :neg, :grand}} = actual
+    assert instrumented.module == HeringModulePath.Outer
+    assert instrumented.modules == modules
+
+    {:ok, ast} = Code.string_to_quoted(source, columns: true)
+    assert Enum.sort(Map.keys(Context.initial(ast).modules)) == Enum.sort(modules)
+
+    line = line_of(source, "if(x > 0")
+    assert site_hits(instrumented.sites, counts, "branch", line, "then") == 1
+    assert site_hits(instrumented.sites, counts, "branch", line, "else") == 1
+    assert site_hits(instrumented.sites, counts, "condition", line, "true") == 1
+    assert site_hits(instrumented.sites, counts, "condition", line, "false") == 1
+    assert instrumented.unsupported == []
   end
 
   test "protocol definitions and implementations are accepted and instrumented" do

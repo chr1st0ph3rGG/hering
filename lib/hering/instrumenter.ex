@@ -49,6 +49,7 @@ defmodule Hering.Instrumenter do
   """
 
   alias Hering.Instrumentation.Context
+  alias Hering.Instrumentation.ModulePath
   alias Hering.Site
 
   @definition_forms [:def, :defp, :defmacro, :defmacrop, :defmodule]
@@ -119,7 +120,7 @@ defmodule Hering.Instrumenter do
         unsupported = state.unsupported |> Enum.reverse() |> sort_unsupported()
         completeness = build_completeness(state, unsupported)
 
-        case module_names(instrumented_ast) do
+        case ModulePath.module_names(instrumented_ast) do
           [] ->
             {:error, :no_module_defined}
 
@@ -1652,78 +1653,6 @@ defmodule Hering.Instrumenter do
     end)
   end
 
-  defp module_names(ast) do
-    ast
-    |> collect_modules([], nil)
-    |> Enum.reverse()
-  end
-
-  defp collect_modules({:defmodule, _meta, [alias_ast, body]}, acc, parent) do
-    name = alias_to_module(alias_ast, parent)
-    acc = [name | acc]
-    collect_modules(body, acc, name)
-  end
-
-  defp collect_modules({:defprotocol, _meta, [alias_ast, body]}, acc, parent) do
-    name = alias_to_module(alias_ast, parent)
-    acc = [name | acc]
-    collect_modules(body, acc, name)
-  end
-
-  defp collect_modules({:quote, _meta, _args}, acc, _parent), do: acc
-
-  defp collect_modules({:defimpl, _meta, [proto_ast, opts, body]}, acc, parent) do
-    protocol = alias_to_module(proto_ast, parent)
-    types = opts |> Keyword.get(:for, []) |> unwrap_impl_types()
-
-    impl_modules =
-      Enum.map(types, fn type_ast ->
-        impl = Module.concat([protocol, alias_to_module(type_ast, parent)])
-        impl
-      end)
-
-    acc = Enum.reduce(impl_modules, acc, fn name, acc -> [name | acc] end)
-    collect_modules(body, acc, List.first(impl_modules))
-  end
-
-  defp collect_modules({form, _meta, args}, acc, parent) when is_list(args) do
-    acc = collect_modules(form, acc, parent)
-    Enum.reduce(args, acc, &collect_modules(&1, &2, parent))
-  end
-
-  defp collect_modules({left, right}, acc, parent) do
-    acc = collect_modules(left, acc, parent)
-    collect_modules(right, acc, parent)
-  end
-
-  defp collect_modules(list, acc, parent) when is_list(list) do
-    Enum.reduce(list, acc, &collect_modules(&1, &2, parent))
-  end
-
-  defp collect_modules(_other, acc, _parent), do: acc
-
-  defp unwrap_impl_types({:__hering_literal__, _meta, [payload]}),
-    do: unwrap_impl_types(payload)
-
-  defp unwrap_impl_types(list) when is_list(list), do: list
-  defp unwrap_impl_types(single), do: [single]
-
-  defp alias_to_module({:__aliases__, _meta, parts}, parent) do
-    parts =
-      Enum.map(parts, fn
-        {:__hering_literal__, _meta, [atom]} -> atom
-        part -> part
-      end)
-
-    cond do
-      parent == nil -> Module.concat(parts)
-      List.first(parts) == :"Elixir" -> Module.concat(parts)
-      true -> Module.concat([parent | parts])
-    end
-  end
-
-  defp alias_to_module(atom, _parent) when is_atom(atom), do: atom
-
   defp walk_runtime_quote(node, meta, args, state) do
     case parse_quote_shape(args) do
       {:ok, shape} ->
@@ -1912,7 +1841,7 @@ defmodule Hering.Instrumenter do
   end
 
   defp quote_boolean_literal(value) do
-    case unwrap_hering_literal(value) do
+    case ModulePath.unwrap_literal(value) do
       true -> {:ok, true}
       false -> {:ok, false}
       _other -> :error
@@ -1920,17 +1849,11 @@ defmodule Hering.Instrumenter do
   end
 
   defp valid_bind_quoted?(value) do
-    case unwrap_hering_literal(value) do
+    case ModulePath.unwrap_literal(value) do
       list when is_list(list) -> keyword_pairs?(list)
       _other -> false
     end
   end
-
-  defp unwrap_hering_literal({:__hering_literal__, _meta, [payload]}) do
-    unwrap_hering_literal(payload)
-  end
-
-  defp unwrap_hering_literal(other), do: other
 
   defp walk_quote_args(%{kind: :single, list: list}, options, state) do
     {list, state} =
