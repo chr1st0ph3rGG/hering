@@ -1,12 +1,72 @@
 defmodule Hering.DiffTest do
   use ExUnit.Case, async: true
 
-  alias Hering.{Diff, Report}
+  alias Hering.{Diff, Instrumenter, Report}
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
   @metrics ~w(line statement function branch condition)
 
   defp complete_completeness, do: Map.new(@metrics, &{&1, "complete"})
+
+  defp write_source!(dir, rel, content) do
+    path = Path.join(dir, rel)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, content)
+  end
+
+  defp git!(dir, args) do
+    {output, status} =
+      System.cmd("git", args,
+        cd: dir,
+        stderr_to_stdout: true,
+        env: [
+          {"GIT_AUTHOR_NAME", "Hering Test"},
+          {"GIT_AUTHOR_EMAIL", "hering@example.invalid"},
+          {"GIT_COMMITTER_NAME", "Hering Test"},
+          {"GIT_COMMITTER_EMAIL", "hering@example.invalid"}
+        ]
+      )
+
+    assert status == 0, "git #{Enum.join(args, " ")} failed: #{output}"
+    output
+  end
+
+  defp git_diff_fixture(name, path, old_source, new_source, unified) do
+    dir =
+      Path.join(System.tmp_dir!(), "hering_diff_#{name}_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    git!(dir, ["init", "-q"])
+    write_source!(dir, path, old_source)
+    git!(dir, ["add", path])
+    git!(dir, ["commit", "-q", "-m", "old"])
+    write_source!(dir, path, new_source)
+
+    diff =
+      if unified == :all,
+        do: git!(dir, ["diff"]),
+        else: git!(dir, ["diff", "--unified=#{unified}"])
+
+    {dir, diff}
+  end
+
+  defp source_report(path, source) do
+    {:ok, inventory} = Instrumenter.inventory(source, path)
+
+    sites =
+      inventory["sites"]
+      |> Enum.map(&Map.put(&1, "hits", 1))
+
+    Report.build(
+      [Report.file(path, source)],
+      sites,
+      inventory["unsupported"] || [],
+      [],
+      inventory["completeness"]
+    )
+    |> Report.put_provenance(%{"mode" => "files", "files" => [path]})
+  end
 
   defp site(id, line, column, kind, outcome, hits) do
     %{
@@ -351,18 +411,338 @@ defmodule Hering.DiffTest do
 
     result = evaluate(report(sites), @no_sites_diff)
 
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["complete"] == false
+    assert result["changed_sites"] == []
+
+    assert result["failures"] == [
+             %{"path" => "lib/demo.ex", "reason" => "ambiguous_decision_span", "line" => 4}
+           ]
+
+    assert [entry] = result["files"]
+    assert entry["changed_lines"] == [4]
+    assert "no_changed_executable_sites" in entry["classifications"]
+  end
+
+  test "verified source bytes prove pure comments and blank lines non-executable" do
+    old_source = """
+    defmodule Demo do
+      def run(flag) do
+        # note
+        if flag, do: :yes, else: :no
+      end
+    end
+    """
+
+    new_source = """
+    defmodule Demo do
+      def run(flag) do
+        # note
+        # another note
+
+        if flag, do: :yes, else: :no
+      end
+    end
+    """
+
+    {dir, diff} =
+      git_diff_fixture("verified_comments", "lib/demo.ex", old_source, new_source, 0)
+
+    result = evaluate(source_report("lib/demo.ex", new_source), diff, source_root: dir)
+
     assert result["passed"] == true
     assert result["status"] == "not_applicable"
     assert result["complete"] == true
     assert result["failures"] == []
     assert result["changed_sites"] == []
-    assert result["summary"]["statement"]["total"] == 0
-    assert result["summary"]["statement"]["percent"] == nil
+    assert result["files"] |> hd() |> Map.fetch!("changed_lines") == [4, 5]
+  end
 
-    assert [entry] = result["files"]
-    assert entry["changed_lines"] == [4]
-    assert entry["classifications"] == ["no_changed_executable_sites"]
-    assert result["classifications"] == ["no_changed_executable_sites"]
+  test "comments and blank lines inside literals are not proven non-executable" do
+    old_source = """
+    defmodule LiteralDemo do
+      def run do
+        text = \"\"\"
+        # fake comment
+        line two
+        \"\"\"
+        text
+      end
+    end
+    """
+
+    new_source = """
+    defmodule LiteralDemo do
+      def run do
+        text = \"\"\"
+        # changed comment
+        line two
+        \"\"\"
+        text
+      end
+    end
+    """
+
+    {dir, diff} =
+      git_diff_fixture("literal_comments", "lib/literal_demo.ex", old_source, new_source, 0)
+
+    result =
+      evaluate(source_report("lib/literal_demo.ex", new_source), diff, source_root: dir)
+
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["complete"] == false
+
+    assert Enum.any?(result["failures"], fn failure ->
+             failure["path"] == "lib/literal_demo.ex" and
+               failure["reason"] == "ambiguous_decision_span" and failure["line"] == 4
+           end)
+  end
+
+  test "blank lines inside literals are not proven non-executable" do
+    old_source = """
+    defmodule LiteralBlank do
+      def run do
+        text = \"\"\"
+        line one
+        line three
+        \"\"\"
+        text
+      end
+    end
+    """
+
+    new_source = """
+    defmodule LiteralBlank do
+      def run do
+        text = \"\"\"
+        line one
+
+        line three
+        \"\"\"
+        text
+      end
+    end
+    """
+
+    {dir, diff} =
+      git_diff_fixture("literal_blank", "lib/literal_blank.ex", old_source, new_source, 0)
+
+    result =
+      evaluate(source_report("lib/literal_blank.ex", new_source), diff, source_root: dir)
+
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["complete"] == false
+
+    assert Enum.any?(result["failures"], fn failure ->
+             failure["path"] == "lib/literal_blank.ex" and
+               failure["reason"] == "ambiguous_decision_span" and failure["line"] == 5
+           end)
+  end
+
+  test "multiline condition with direct statement site leaves unaccounted branch/condition evidence incomplete" do
+    old_source = """
+    defmodule Multi do
+      def run(a, b) do
+        outcome = helper2(
+          if a and
+               b do
+            :yes
+          else
+            :no
+          end
+        )
+        outcome
+      end
+
+      def helper(value), do: {:helper, value}
+      def helper2(value), do: {:helper2, value}
+    end
+    """
+
+    new_source = """
+    defmodule Multi do
+      def run(a, b) do
+        outcome = helper(
+          if a and
+               b do
+            :yes
+          else
+            :no
+          end
+        )
+        outcome
+      end
+
+      def helper(value), do: {:helper, value}
+      def helper2(value), do: {:helper2, value}
+    end
+    """
+
+    {dir, diff} =
+      git_diff_fixture("multiline_unaccounted", "lib/multi.ex", old_source, new_source, 0)
+
+    report = source_report("lib/multi.ex", new_source)
+    result = evaluate(report, diff, source_root: dir)
+
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["complete"] == false
+
+    assert Enum.any?(result["failures"], fn failure ->
+             failure["path"] == "lib/multi.ex" and failure["reason"] == "ambiguous_decision_span" and
+               failure["line"] == 3
+           end)
+
+    assert Enum.any?(result["changed_sites"], &(&1["line"] == 3))
+    refute Enum.any?(result["uncovered"], &(&1["line"] == 3))
+  end
+
+  test "mixed covered and unclassified changes remain incomplete" do
+    old_source = """
+    defmodule Mixed do
+      def run(flag) do
+        if flag, do: :old, else: :no
+        value =
+          helper(
+            flag
+          )
+        value
+      end
+
+      def helper(value), do: value
+    end
+    """
+
+    new_source = """
+    defmodule Mixed do
+      def run(flag) do
+        if flag, do: :new, else: :no
+        value =
+          helper(
+            true
+          )
+        value
+      end
+
+      def helper(value), do: value
+    end
+    """
+
+    {dir, diff} = git_diff_fixture("mixed", "lib/mixed.ex", old_source, new_source, 0)
+    report = source_report("lib/mixed.ex", new_source)
+    result = evaluate(report, diff, source_root: dir)
+
+    assert result["passed"] == false
+    assert result["status"] == "incomplete"
+    assert result["complete"] == false
+
+    assert Enum.any?(result["failures"], fn failure ->
+             failure["path"] == "lib/mixed.ex" and failure["reason"] == "ambiguous_decision_span" and
+               failure["line"] == 6
+           end)
+
+    assert Enum.any?(result["changed_sites"], &(&1["line"] == 3))
+  end
+
+  test "wrong new-side payload or shifted line numbers are rejected against verified source bytes" do
+    old_source = """
+    defmodule Payload do
+      def run(flag), do: if(flag, do: :old, else: :b)
+    end
+    """
+
+    new_source = """
+    defmodule Payload do
+      def run(flag), do: if(flag, do: :new, else: :b)
+    end
+    """
+
+    {dir, diff} = git_diff_fixture("payload", "lib/payload.ex", old_source, new_source, 0)
+    report = source_report("lib/payload.ex", new_source)
+
+    forged = String.replace(diff, ":new", ":forged")
+    refute forged == diff
+    wrong_payload = evaluate(report, forged, source_root: dir)
+    assert wrong_payload["passed"] == false
+    assert wrong_payload["status"] == "incomplete"
+    assert wrong_payload["complete"] == false
+
+    assert Enum.any?(wrong_payload["failures"], fn failure ->
+             failure["path"] == "lib/payload.ex" and
+               failure["reason"] == "source_verification_failed"
+           end)
+
+    shifted = Regex.replace(~r/@@ -2 \+2 @@/, diff, "@@ -2 +3 @@")
+    refute shifted == diff
+    shifted_result = evaluate(report, shifted, source_root: dir)
+    assert shifted_result["passed"] == false
+    assert shifted_result["status"] == "incomplete"
+
+    assert Enum.any?(shifted_result["failures"], fn failure ->
+             failure["path"] == "lib/payload.ex" and
+               failure["reason"] == "source_verification_failed"
+           end)
+  end
+
+  test "real multiline operand change stays incomplete for unified 0, 3 and 20 diffs" do
+    old_source = """
+    defmodule MultilineArg do
+      def run(flag) do
+        value =
+          helper(
+            flag,
+            :old
+          )
+        value
+      end
+
+      def helper(a, b), do: {a, b}
+    end
+    """
+
+    new_source = """
+    defmodule MultilineArg do
+      def run(flag) do
+        value =
+          helper(
+            flag,
+            :changed
+          )
+        value
+      end
+
+      def helper(a, b), do: {a, b}
+    end
+    """
+
+    report = source_report("lib/multiline_arg.ex", new_source)
+    changed_line = 6
+
+    for unified <- [0, 3, 20] do
+      {dir, diff} =
+        git_diff_fixture(
+          "multiline_unique_#{unified}",
+          "lib/multiline_arg.ex",
+          old_source,
+          new_source,
+          unified
+        )
+
+      result = evaluate(report, diff, source_root: dir)
+
+      assert result["passed"] == false, "unified=#{unified} must not pass"
+      assert result["status"] == "incomplete", "unified=#{unified} must be incomplete"
+      assert result["complete"] == false
+
+      assert Enum.any?(result["failures"], fn failure ->
+               failure["path"] == "lib/multiline_arg.ex" and
+                 failure["reason"] == "ambiguous_decision_span" and
+                 failure["line"] == changed_line
+             end)
+    end
   end
 
   test "changes in files outside the report are classified separately" do
