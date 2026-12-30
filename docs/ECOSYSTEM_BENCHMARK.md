@@ -145,6 +145,55 @@ Native line comparison uses exact `(file, line)` line-hit identities from
 listed separately. Native-only lines are not folded into Hering's denominator
 and Hering-only lines are not folded into native's.
 
+## Line-coverage parity oracle contract (WP40.1)
+
+The WP22/WP12 measurements above and in
+`docs/ECOSYSTEM_BENCHMARK_RESULTS.md` are **historical common-line
+diagnostics, not current line-parity evidence**. In that historical pass the
+common-line denominators were Decimal 852, Jason 534, NimbleParsec 604 and
+Plug 1801, there were 44 documented covered/uncovered disagreements
+(41 Jason compile-time lines, 1 NimbleParsec `cond` line, 2 Plug `cond`
+lines), and the native and Hering denominators differed. Those numbers must
+not be reused as a current parity proof or silently compared as if inventories
+were equal.
+
+The line-parity reference is the default Mix `:cover`-backed baseline run of
+the same project with identical source bytes, module scope, ExUnit options,
+frozen dependency/build inputs and runtime. Native evidence is obtained from
+the unmodified baseline application using real
+`:cover.analyse(module, :coverage, :line)` and
+`:cover.analyse(module, :calls, :line)` results for every cover-compiled
+module; the executable line inventory (including zero-hit executable lines)
+and covered/uncovered status come from `:cover`, never from deriving or
+synthesizing them from Hering's report. `:cover`'s synthetic line 0 entries
+are excluded from the 1-based source-line key and retained/explicitly marked
+as excluded non-positive lines in raw export metadata.
+
+The primary comparison key is **project-relative source file + 1-based line**.
+Raw native export (`export_native.exs`) retains per-module records
+(`module`, `file`, `calls`, `coverage`) alongside the file/line aggregates
+`files` (sum of calls) and `line_coverage` (covered boolean, OR of module
+coverage). `compare.validate_native_export` verifies that the file aggregates
+equal the exact per-module aggregation and rejects errors, unmapped modules,
+malformed maps or calls/coverage inconsistencies; multiple modules or clauses
+sharing one source line are summed per file/line and retained per module in
+raw evidence. If Mix's module-based summary and Hering's file/line summary
+diverge by design, both must be recorded and a narrow contract decision is
+required before changing the schema or site IDs; unlike denominators are never
+compared and no module is silently dropped.
+
+`compare.full_line_parity(native, hering, ...)` is a separate verdict
+(`pass`, `fail`, `inconclusive` or `not_applicable`) distinct from the legacy
+common-line diagnostics and benchmark comparability classification. A `pass`
+requires valid complete oracle evidence, explicitly equal test events, exact
+equality of the non-empty executable line inventory, equal covered/uncovered
+status for every identity, strictly equal integer covered/total counts (percent
+is derived only), and exact call-count equality. Native-only/Hering-only sets,
+covered/uncovered disagreements and call-count disagreements are all retained
+in the result. An empty intersection is never parity; a verified truly empty
+inventory is `not_applicable`. Missing/malformed/unmapped oracle evidence or
+unequal/unknown test events cannot yield a passing verdict.
+
 ### Native discrepancy classification
 
 Disagreements are not dismissed as noise. In the measured corpus every

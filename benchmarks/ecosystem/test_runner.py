@@ -295,6 +295,38 @@ class ClassificationTests(unittest.TestCase):
             "invalid",
         )
 
+    def test_native_export_with_module_evidence_keeps_legacy_classification(self):
+        ev = self.events()
+        native_export = {
+            "schema_version": 1,
+            "tool": "erlang_cover",
+            "files": {"lib/a.ex": {"3": 1}},
+            "line_coverage": {"lib/a.ex": {"3": True}},
+            "modules": [
+                {
+                    "module": "Elixir.A",
+                    "file": "lib/a.ex",
+                    "calls": {"3": 1},
+                    "coverage": {"3": True},
+                }
+            ],
+            "errors": [],
+            "unmapped_modules": [],
+        }
+        self.assertEqual(
+            runner.classify_execution(
+                "native", exit_code=0, events=ev, native_export=native_export
+            ),
+            "ok",
+        )
+        broken = dict(native_export, errors=["aggregation failed"])
+        self.assertEqual(
+            runner.classify_execution(
+                "native", exit_code=0, events=ev, native_export=broken
+            ),
+            "invalid",
+        )
+
     def test_test_identity_or_outcome_mismatch_is_fidelity_mismatch(self):
         base_events = self.events("passed")
         different_events = {

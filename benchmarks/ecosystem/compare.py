@@ -506,6 +506,458 @@ def compare_lines(native: Dict[str, Any], hering: Dict[str, Any]) -> Dict[str, A
     }
 
 
+def _strict_line_int_map(raw: Any, label: str) -> Tuple[Optional[Dict[int, int]], List[str]]:
+    errors: List[str] = []
+    if not isinstance(raw, dict):
+        return None, [f"{label} must be an object"]
+    result: Dict[int, int] = {}
+    for key, value in raw.items():
+        try:
+            if isinstance(key, bool):
+                raise ValueError
+            line = int(key)
+        except (TypeError, ValueError):
+            errors.append(f"{label} has invalid line key {key!r}")
+            continue
+        if line <= 0:
+            errors.append(f"{label} has non-positive line {key!r}")
+            continue
+        if line in result:
+            errors.append(f"{label} has duplicate line {line}")
+            continue
+        if not _is_int(value) or value < 0:
+            errors.append(f"{label} line {line} has invalid calls {value!r}")
+            continue
+        result[line] = value
+    return (result if not errors else None), errors
+
+
+def _strict_line_bool_map(raw: Any, label: str) -> Tuple[Optional[Dict[int, bool]], List[str]]:
+    errors: List[str] = []
+    if not isinstance(raw, dict):
+        return None, [f"{label} must be an object"]
+    result: Dict[int, bool] = {}
+    for key, value in raw.items():
+        try:
+            if isinstance(key, bool):
+                raise ValueError
+            line = int(key)
+        except (TypeError, ValueError):
+            errors.append(f"{label} has invalid line key {key!r}")
+            continue
+        if line <= 0:
+            errors.append(f"{label} has non-positive line {key!r}")
+            continue
+        if line in result:
+            errors.append(f"{label} has duplicate line {line}")
+            continue
+        if not isinstance(value, bool):
+            errors.append(f"{label} line {line} has invalid coverage {value!r}")
+            continue
+        result[line] = value
+    return (result if not errors else None), errors
+
+
+def validate_native_export(native: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate full native :cover evidence and module-to-file aggregation.
+
+    Requires the raw module entries produced by `export_native.exs`:
+    - `files`: project-relative file -> line -> call count
+    - `line_coverage`: project-relative file -> line -> covered boolean from
+      `:cover.analyse(module, :coverage, :line)`
+    - `modules`: per-module `{module, file, calls, coverage}` entries
+    - `errors` and `unmapped_modules` (must both be empty for a complete oracle)
+
+    The file aggregates must equal the exact per-module aggregation (sum of
+    calls and OR of coverage on the same file/line); any mismatch, missing
+    mapping or legacy partial payload is rejected for full parity.
+    """
+    errors: List[str] = []
+    result: Dict[str, Any] = {
+        "valid": False,
+        "errors": errors,
+        "files": None,
+        "coverage": None,
+        "module_count": 0,
+    }
+    if not isinstance(native, dict):
+        errors.append("native export must be an object")
+        return result
+
+    raw_errors = native.get("errors")
+    if not isinstance(raw_errors, list):
+        errors.append("native export missing errors list")
+    elif raw_errors:
+        errors.append(f"native oracle reported errors: {raw_errors!r}")
+
+    raw_unmapped = native.get("unmapped_modules")
+    if not isinstance(raw_unmapped, list):
+        errors.append("native export missing unmapped_modules list")
+    elif raw_unmapped:
+        errors.append(f"native module mapping incomplete; unmapped: {raw_unmapped!r}")
+
+    raw_files = native.get("files")
+    raw_coverage = native.get("line_coverage")
+    raw_modules = native.get("modules")
+    if not isinstance(raw_files, dict):
+        errors.append("native files must be an object of line maps")
+    if not isinstance(raw_coverage, dict):
+        errors.append("native line_coverage must be an object of line maps")
+    if not isinstance(raw_modules, list):
+        errors.append("native modules must be a list of module records")
+
+    files: Dict[str, Dict[int, int]] = {}
+    coverage: Dict[str, Dict[int, bool]] = {}
+    if isinstance(raw_files, dict):
+        for path, line_map in raw_files.items():
+            if not isinstance(path, str) or not _safe_rel_path(path):
+                errors.append(f"native files has invalid source path {path!r}")
+                continue
+            parsed, line_errors = _strict_line_int_map(line_map, f"native files[{path}]")
+            if parsed is None:
+                errors.extend(line_errors)
+            else:
+                files[path] = parsed
+    if isinstance(raw_coverage, dict):
+        for path, line_map in raw_coverage.items():
+            if not isinstance(path, str) or not _safe_rel_path(path):
+                errors.append(f"native line_coverage has invalid source path {path!r}")
+                continue
+            parsed, line_errors = _strict_line_bool_map(line_map, f"native line_coverage[{path}]")
+            if parsed is None:
+                errors.extend(line_errors)
+            else:
+                coverage[path] = parsed
+
+    if isinstance(raw_files, dict) and isinstance(raw_coverage, dict):
+        if set(files) != set(coverage):
+            errors.append(
+                f"native files/line_coverage file sets differ: {sorted(set(files) ^ set(coverage))}"
+            )
+        for path in sorted(set(files) & set(coverage)):
+            if set(files[path]) != set(coverage[path]):
+                errors.append(
+                    f"native files/line_coverage line sets differ for {path}: "
+                    f"{sorted(set(files[path]) ^ set(coverage[path]))}"
+                )
+                continue
+            for line in sorted(files[path]):
+                expected = files[path][line] > 0
+                if coverage[path][line] != expected:
+                    errors.append(
+                        f"native coverage mismatch for {path}:{line}: "
+                        f"calls={files[path][line]} covered={coverage[path][line]}"
+                    )
+
+    aggregate_calls: Dict[str, Dict[int, int]] = {}
+    aggregate_cov: Dict[str, Dict[int, bool]] = {}
+    seen_modules: set = set()
+    if isinstance(raw_modules, list):
+        for index, entry in enumerate(raw_modules):
+            if not isinstance(entry, dict):
+                errors.append(f"native modules[{index}] must be an object")
+                continue
+            module = entry.get("module")
+            path = entry.get("file")
+            if not isinstance(module, str) or not module:
+                errors.append(f"native modules[{index}] has invalid module {module!r}")
+                continue
+            if module in seen_modules:
+                errors.append(f"native modules has duplicate module {module}")
+                continue
+            seen_modules.add(module)
+            if not isinstance(path, str) or not _safe_rel_path(path):
+                errors.append(f"native modules[{index}] has invalid file {path!r}")
+                continue
+            calls, call_errors = _strict_line_int_map(
+                entry.get("calls"), f"native modules[{module}].calls"
+            )
+            cov, cov_errors = _strict_line_bool_map(
+                entry.get("coverage"), f"native modules[{module}].coverage"
+            )
+            if calls is None:
+                errors.extend(call_errors)
+                continue
+            if cov is None:
+                errors.extend(cov_errors)
+                continue
+            if set(calls) != set(cov):
+                errors.append(f"native module {module} calls/coverage line sets differ")
+                continue
+            module_ok = True
+            for line in sorted(calls):
+                if cov[line] != (calls[line] > 0):
+                    errors.append(
+                        f"native module {module} coverage mismatch at {path}:{line}: "
+                        f"calls={calls[line]} covered={cov[line]}"
+                    )
+                    module_ok = False
+            if not module_ok:
+                continue
+            file_calls = aggregate_calls.setdefault(path, {})
+            file_cov = aggregate_cov.setdefault(path, {})
+            for line, count in calls.items():
+                file_calls[line] = file_calls.get(line, 0) + count
+                file_cov[line] = file_cov.get(line, False) or cov[line]
+
+    if isinstance(raw_modules, list) and not errors:
+        for path in sorted(set(aggregate_calls) | set(files)):
+            if aggregate_calls.get(path) != files.get(path):
+                errors.append(
+                    f"native module aggregation mismatch for {path} calls: "
+                    f"aggregate={aggregate_calls.get(path)} files={files.get(path)}"
+                )
+            if aggregate_cov.get(path) != coverage.get(path):
+                errors.append(
+                    f"native module aggregation mismatch for {path} coverage: "
+                    f"aggregate={aggregate_cov.get(path)} line_coverage={coverage.get(path)}"
+                )
+
+    result["valid"] = len(errors) == 0
+    result["files"] = files if not errors else None
+    result["coverage"] = coverage if not errors else None
+    result["module_count"] = len(raw_modules) if isinstance(raw_modules, list) else 0
+    return result
+
+
+def _strict_hering_line_inventory(hering: Dict[str, Any]) -> Tuple[Optional[Dict[str, Dict[int, int]]], List[str]]:
+    errors: List[str] = []
+    if not isinstance(hering, dict):
+        return None, ["Hering report must be an object"]
+    if isinstance(hering.get("sites"), list):
+        lines_by_file: Dict[str, Dict[int, int]] = {}
+        for index, site in enumerate(hering["sites"]):
+            if not isinstance(site, dict):
+                errors.append(f"Hering sites[{index}] must be an object")
+                continue
+            if site.get("kind") != "line":
+                continue
+            path = site.get("file")
+            line = site.get("line")
+            hits = site.get("hits")
+            if not isinstance(path, str) or not _safe_rel_path(path):
+                errors.append(f"Hering line site {index} has invalid file {path!r}")
+                continue
+            if not _is_int(line) or line <= 0:
+                errors.append(f"Hering line site {index} has invalid line {line!r}")
+                continue
+            if not _is_int(hits) or hits < 0:
+                errors.append(f"Hering line site {index} has invalid hits {hits!r}")
+                continue
+            file_lines = lines_by_file.setdefault(path, {})
+            file_lines[line] = file_lines.get(line, 0) + hits
+        return (lines_by_file if not errors else None), errors
+    if isinstance(hering.get("files"), dict):
+        lines_by_file = {}
+        for path, raw in hering["files"].items():
+            if not isinstance(path, str) or not _safe_rel_path(path):
+                errors.append(f"Hering files has invalid path {path!r}")
+                continue
+            parsed, line_errors = _strict_line_int_map(raw, f"Hering files[{path}]")
+            if parsed is None:
+                errors.extend(line_errors)
+            else:
+                lines_by_file[path] = parsed
+        return (lines_by_file if not errors else None), errors
+    return None, ["Hering report has neither sites nor files line inventory"]
+
+
+def full_line_parity(
+    native: Dict[str, Any],
+    hering: Dict[str, Any],
+    *,
+    test_parity: Optional[str] = None,
+    test_events_equal: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Independent full line-coverage parity verdict (WP40.1 oracle).
+
+    This is deliberately separate from the existing common-line diagnostics
+    (`compare_lines`) and benchmark comparability classification. A `pass`
+    requires valid complete native oracle evidence, equal test events, exactly
+    equal non-empty executable inventories, equal covered/uncovered status for
+    every identity, equal integer covered/total numerators and denominators,
+    and exact call-count equality. Percentages are derived only. A fully
+    verified empty inventory is `not_applicable`; missing/invalid evidence or
+    unequal/unknown test events are `inconclusive`.
+    """
+    reasons: List[str] = []
+    native_validation = validate_native_export(native)
+    oracle_valid = bool(native_validation["valid"])
+    if not oracle_valid:
+        reasons.extend(f"oracle evidence invalid: {error}" for error in native_validation["errors"])
+
+    hering_lines, hering_errors = _strict_hering_line_inventory(hering)
+    hering_valid = hering_lines is not None
+    if not hering_valid:
+        reasons.extend(f"Hering inventory invalid: {error}" for error in hering_errors)
+
+    if test_parity is not None:
+        test_equal: Optional[bool] = test_parity == "equal"
+    elif test_events_equal is not None:
+        test_equal = bool(test_events_equal)
+    else:
+        test_equal = None
+    if test_equal is False:
+        reasons.append("test events are unequal; parity cannot be claimed")
+    elif test_equal is None:
+        reasons.append("test event equality was not established")
+
+    checks: Dict[str, Any] = {
+        "oracle_evidence_valid": oracle_valid,
+        "hering_inventory_valid": hering_valid,
+        "test_events_equal": test_equal,
+        "inventory_equal": None,
+        "covered_uncovered_equal": None,
+        "covered_total_equal": None,
+        "hit_counts_equal": None,
+        "non_empty_inventory": None,
+    }
+    result: Dict[str, Any] = {
+        "verdict": "inconclusive",
+        "checks": checks,
+        "reasons": reasons,
+        "errors": list(native_validation["errors"]) + list(hering_errors),
+        "native": {"covered": None, "total": None, "percent": None},
+        "hering": {"covered": None, "total": None, "percent": None},
+        "common_lines": 0,
+        "native_only": [],
+        "hering_only": [],
+        "covered_uncovered_disagreements": [],
+        "hit_count_disagreements": [],
+        "denominators": {"native_lines": None, "hering_lines": None, "common": None},
+    }
+
+    if not oracle_valid or hering_lines is None:
+        return result
+
+    native_lines = native_validation["files"]
+    native_coverage = native_validation["coverage"]
+    assert isinstance(native_lines, dict) and isinstance(native_coverage, dict)
+    assert isinstance(hering_lines, dict)
+
+    native_keys = {(path, line) for path, lines in native_lines.items() for line in lines}
+    hering_keys = {(path, line) for path, lines in hering_lines.items() for line in lines}
+    common = sorted(native_keys & hering_keys)
+    native_only = sorted(native_keys - hering_keys)
+    hering_only = sorted(hering_keys - native_keys)
+
+    native_covered = 0
+    for path, lines in native_lines.items():
+        for line in lines:
+            if native_coverage[path][line]:
+                native_covered += 1
+    hering_covered = sum(
+        1 for path, lines in hering_lines.items() for hits in lines.values() if hits > 0
+    )
+    native_total = len(native_keys)
+    hering_total = len(hering_keys)
+
+    disagreements = []
+    hit_count_disagreements = []
+    for path, line in common:
+        native_calls = native_lines[path][line]
+        hering_hits = hering_lines[path][line]
+        native_hit = native_coverage[path][line]
+        hering_hit = hering_hits > 0
+        if native_hit != hering_hit:
+            disagreements.append(
+                {
+                    "file": path,
+                    "line": line,
+                    "native_hits": native_calls,
+                    "native_covered": native_hit,
+                    "hering_hits": hering_hits,
+                    "hering_covered": hering_hit,
+                }
+            )
+        if native_calls != hering_hits:
+            hit_count_disagreements.append(
+                {
+                    "file": path,
+                    "line": line,
+                    "native_hits": native_calls,
+                    "hering_hits": hering_hits,
+                }
+            )
+
+    inventory_equal = native_keys == hering_keys
+    covered_uncovered_equal = len(disagreements) == 0
+    covered_total_equal = (
+        native_covered == hering_covered and native_total == hering_total
+    )
+    hit_counts_equal = inventory_equal and len(hit_count_disagreements) == 0
+
+    checks.update(
+        {
+            "inventory_equal": inventory_equal,
+            "covered_uncovered_equal": covered_uncovered_equal,
+            "covered_total_equal": covered_total_equal,
+            "hit_counts_equal": hit_counts_equal,
+            "non_empty_inventory": native_total > 0 or hering_total > 0,
+        }
+    )
+    result.update(
+        {
+            "native": {
+                "covered": native_covered,
+                "total": native_total,
+                "percent": None if native_total == 0 else native_covered * 100.0 / native_total,
+            },
+            "hering": {
+                "covered": hering_covered,
+                "total": hering_total,
+                "percent": None if hering_total == 0 else hering_covered * 100.0 / hering_total,
+            },
+            "common_lines": len(common),
+            "native_only": [{"file": path, "line": line} for path, line in native_only],
+            "hering_only": [{"file": path, "line": line} for path, line in hering_only],
+            "covered_uncovered_disagreements": disagreements,
+            "hit_count_disagreements": hit_count_disagreements,
+            "denominators": {
+                "native_lines": native_total,
+                "hering_lines": hering_total,
+                "common": len(common),
+            },
+        }
+    )
+
+    if not inventory_equal:
+        reasons.append(
+            f"inventory mismatch: native_only={len(native_only)} hering_only={len(hering_only)}"
+        )
+    if not covered_uncovered_equal:
+        reasons.append(
+            f"covered/uncovered disagreements: {len(disagreements)}"
+        )
+    if not covered_total_equal:
+        reasons.append(
+            "covered/total mismatch: "
+            f"native={native_covered}/{native_total} hering={hering_covered}/{hering_total}"
+        )
+    if not hit_counts_equal:
+        reasons.append(f"hit-count disagreements: {len(hit_count_disagreements)}")
+
+    if test_equal is not True:
+        result["verdict"] = "inconclusive"
+    elif native_total == 0 and hering_total == 0:
+        if inventory_equal and covered_total_equal:
+            result["verdict"] = "not_applicable"
+            reasons.append("verified empty line inventories; parity not applicable")
+        else:
+            result["verdict"] = "fail"
+    elif (
+        not inventory_equal
+        or not covered_uncovered_equal
+        or not covered_total_equal
+        or not hit_counts_equal
+    ):
+        result["verdict"] = "fail"
+    else:
+        result["verdict"] = "pass"
+
+    return result
+
+
 def _stats(values: List[float]) -> Optional[Dict[str, Any]]:
     if not values:
         return None
