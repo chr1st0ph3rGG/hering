@@ -306,9 +306,12 @@ required.
 register additional regression hypotheses and bounded remedies; WP29–WP32 are
 implemented above (lexical scope/imports, quote options, race-safe publication
 ownership, conservative diff mapping), while source versus build identity
-(WP33) and runtime profiling (WP34) remain open. They do not supersede the
-compiler NO-GO or weaken existing strict gates. New findings require
-reproduction before being treated as confirmed.
+(WP33) and runtime profiling (WP34) remain open. WP33 currently contributes a
+reproduced gap and a bounded design proposal pending owner approval
+([ADR 0005](adr/0005-build-identity-proposal.md)); no build-identity schema,
+merge or gate policy change is implemented or claimed yet. They do not
+supersede the compiler NO-GO or weaken existing strict gates. New findings
+require reproduction before being treated as confirmed.
 
 ## Compilation lifecycle and worker isolation (WP17/WP18)
 

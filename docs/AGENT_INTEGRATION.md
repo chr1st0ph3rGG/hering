@@ -39,8 +39,15 @@ See [ADR 0004](adr/0004-compiler-assisted-instrumentation.md) and the
    wrong instrumentation identity, symlink sources and invalid roots fail closed.
    This is source/scope freshness, not full build freshness: actual tool revision,
    runtime, dependencies and effective compile-time inputs are not all included.
-   An immutable snapshot identity verifies the report's target snapshot only; it
-   does not authenticate arbitrary supplied diff text. With `source_root`,
+   `Report.instrumentation_identity/0` is a static compatibility descriptor, not
+   a resolved Hering revision or code digest. An immutable snapshot identity
+   verifies the report's target snapshot only; it does not authenticate arbitrary
+   supplied diff text. WP33 reproduces build-context drift (mix.lock/deps,
+   compile options, Elixir/OTP, Hering implementation) that leaves the source
+   snapshot identical; the bounded build-identity design is a proposal awaiting
+   owner approval in
+   [`docs/adr/0005-build-identity-proposal.md`](adr/0005-build-identity-proposal.md)
+   and is not implemented or claimed as build freshness yet. With `source_root`,
    changed-line evaluation additionally compares hunk new-side content and line
    numbers against the verified target bytes; changed-line mapping is
    conservative and fails closed on unclassified executable changes (WP32).
