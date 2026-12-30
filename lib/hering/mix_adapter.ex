@@ -52,9 +52,9 @@ defmodule Hering.MixAdapter do
   @spec instrument_project(keyword()) :: {:ok, map()} | {:error, term()}
   def instrument_project(opts \\ []) when is_list(opts) do
     try do
-      config = Mix.Project.config()
-
-      with {:ok, prepared} <- prepare_project(config),
+      with :ok <- invalidate_output(opts),
+           config = Mix.Project.config(),
+           {:ok, prepared} <- prepare_project(config),
            {:ok, run} <- start_runtime(prepared) do
         case load_instrumented(prepared.instrumented) do
           {:ok, loaded} ->
@@ -67,6 +67,17 @@ defmodule Hering.MixAdapter do
       end
     rescue
       exception -> {:error, {:adapter_error, Exception.message(exception)}}
+    end
+  end
+
+  defp invalidate_output(opts) do
+    output = Keyword.get(opts, :output, "cover")
+    path = Path.join(output, "hering.json")
+
+    case File.rm(path) do
+      :ok -> :ok
+      {:error, :enoent} -> :ok
+      {:error, reason} -> {:error, {:stale_report_removal_failed, path, reason}}
     end
   end
 

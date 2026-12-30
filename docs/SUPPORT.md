@@ -376,6 +376,18 @@ sibling implementation isolation remain WP38 investigation/repair work; WP35
 only centralizes existing module-name resolution/collection. WP38 must reuse
 `ModulePath` instead of adding a second resolver.
 
+## In-process adapter stale-report boundary (WP39)
+
+`MixAdapter.instrument_project/1` (and therefore `MixAdapter.start/2`) removes
+the selected final report at `output/hering.json` (`:output` defaults to
+`"cover"`) before instrumentation, using the same path resolution as
+`finish_project/2`. Adapter-entry failures and failed finalization cannot leave
+a previous report at that destination; unrelated destinations are untouched.
+If removal fails the adapter fails visibly instead of proceeding. This is an
+in-process adapter boundary only: Mix compilation failures before adapter entry
+and standalone worker behavior are unchanged; the adapter does not claim
+control over pre-entry compilation or concurrent same-module runs.
+
 ## Independent regression and release evidence (WP22)
 
 Release evidence is independently auditable from the exact commit and runtime:

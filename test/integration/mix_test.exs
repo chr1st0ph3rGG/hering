@@ -16,6 +16,12 @@ defmodule Hering.MixIntegrationTest do
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
 
+    coverage_config =
+      case Keyword.get(opts, :coverage_output) do
+        nil -> "tool: Hering.MixAdapter"
+        output -> "tool: Hering.MixAdapter, output: #{inspect(output)}"
+      end
+
     mix_exs = """
     defmodule HeringDemo.MixProject do
       use Mix.Project
@@ -27,7 +33,7 @@ defmodule Hering.MixIntegrationTest do
           elixir: "~> 1.18",
           start_permanent: false,
           deps: deps(),
-          test_coverage: [tool: Hering.MixAdapter]
+          test_coverage: [#{coverage_config}]
         ]
       end
 
@@ -127,6 +133,57 @@ defmodule Hering.MixIntegrationTest do
 
   defp mix(dir, args, opts \\ []) do
     System.cmd("mix", args, [cd: dir, stderr_to_stdout: true] ++ opts)
+  end
+
+  defp mix_script(dir, script, env \\ []) do
+    prelude = """
+    _root = :code.root_dir() |> to_string()
+    for ebin <- Path.wildcard(Path.join([_root, "lib", "*", "ebin"])) do
+      if not Enum.member?(:code.get_path(), String.to_charlist(ebin)),
+        do: :code.add_pathz(String.to_charlist(ebin))
+    end
+    Application.ensure_all_started(:crypto)
+    """
+
+    System.cmd(
+      "mix",
+      ["run", "--no-compile", "--no-deps-check", "-e", prelude <> script],
+      cd: dir,
+      stderr_to_stdout: true,
+      env: [{"MIX_ENV", "test"} | env]
+    )
+  end
+
+  defp expected_function_sites do
+    [
+      {"counter.ex", 2, 3, 2},
+      {"counter.ex", 10, 3, 2},
+      {"counter.ex", 12, 3, 1000},
+      {"counter.ex", 14, 3, 1000},
+      {"uncalled.ex", 2, 3, 0}
+    ]
+  end
+
+  defp assert_valid_report!(dir, report_rel \\ "cover/hering.json") do
+    path = Path.join(dir, report_rel)
+    assert File.exists?(path), "expected report at #{path}"
+
+    report = path |> File.read!() |> JSON.decode!()
+    assert Hering.Report.validate!(report) == report
+
+    assert Enum.map(report["files"], & &1["path"]) == [
+             "lib/hering_demo/counter.ex",
+             "lib/hering_demo/uncalled.ex"
+           ]
+
+    for file <- report["files"] do
+      source = File.read!(Path.join(dir, file["path"]))
+      assert file["sha256"] == Base.encode16(:crypto.hash(:sha256, source), case: :lower)
+    end
+
+    assert report["unsupported"] == []
+    assert function_sites(report) == expected_function_sites()
+    report
   end
 
   defp report!(dir) do
@@ -246,6 +303,118 @@ defmodule Hering.MixIntegrationTest do
 
     report = report!(dir)
     assert Enum.any?(report["sites"], &(&1["kind"] == "function" and &1["hits"] > 0))
+  end
+
+  test "in-process adapter failure does not leave a previous report" do
+    dir = new_project("adapter_entry_failure")
+
+    {_compile_output, 0} = mix(dir, ["compile"], env: [{"MIX_ENV", "test"}])
+
+    {output, 0} = mix(dir, ["test", "--cover"], env: [{"MIX_ENV", "test"}])
+    assert output =~ "Hering coverage report: cover/hering.json"
+    previous = assert_valid_report!(dir)
+
+    write!(dir, "lib/hering_demo/invalid_fixture.ex", """
+    defmodule HeringDemo.InvalidFixture do
+      def broken(
+    end
+    """)
+
+    {failure_output, failure_status} =
+      mix_script(dir, """
+      Application.ensure_all_started(:crypto)
+      Hering.MixAdapter.start("_build/test/lib/hering_demo/ebin", [])
+      """)
+
+    assert failure_status != 0, "expected adapter-entry failure: #{failure_output}"
+    assert failure_output =~ "Hering coverage adapter failed"
+    assert failure_output =~ "invalid_fixture.ex"
+    refute failure_output =~ "Compiling"
+
+    refute File.exists?(Path.join(dir, "cover/hering.json"))
+
+    File.rm!(Path.join(dir, "lib/hering_demo/invalid_fixture.ex"))
+
+    {recovery_output, 0} = mix(dir, ["test", "--cover"], env: [{"MIX_ENV", "test"}])
+    assert recovery_output =~ "Hering coverage report: cover/hering.json"
+
+    fresh = assert_valid_report!(dir)
+    assert fresh["files"] == previous["files"]
+    assert File.exists?(Path.join(dir, "cover/hering.json"))
+  end
+
+  test "in-process adapter entry fails visibly when a stale report cannot be removed" do
+    dir = new_project("adapter_remove_failure")
+    {_compile_output, 0} = mix(dir, ["compile"], env: [{"MIX_ENV", "test"}])
+
+    blocked_path = Path.join(dir, "cover/hering.json")
+    File.mkdir_p!(blocked_path)
+
+    {output, status} =
+      mix_script(dir, """
+      Hering.MixAdapter.start("_build/test/lib/hering_demo/ebin", [])
+      """)
+
+    assert status != 0
+    assert output =~ "Hering coverage adapter failed"
+    assert output =~ "stale_report_removal_failed"
+    assert File.dir?(blocked_path)
+  end
+
+  test "in-process adapter finalization failure does not leave a previous report" do
+    cases = [
+      {"default", nil, [], "cover/hering.json"},
+      {"configured", "custom_cover", [output: "custom_cover"], "custom_cover/hering.json"}
+    ]
+
+    for {label, coverage_output, adapter_opts, report_rel} <- cases do
+      dir = new_project("adapter_finalize_#{label}", coverage_output: coverage_output)
+      {_compile_output, 0} = mix(dir, ["compile"], env: [{"MIX_ENV", "test"}])
+
+      {output, 0} = mix(dir, ["test", "--cover"], env: [{"MIX_ENV", "test"}])
+      assert output =~ "Hering coverage report: #{report_rel}"
+      previous = assert_valid_report!(dir, report_rel)
+
+      unrelated_path = Path.join(dir, "other_output/hering.json")
+      File.mkdir_p!(Path.dirname(unrelated_path))
+      File.write!(unrelated_path, "unrelated-sentinel\n")
+
+      {failure_output, failure_status} =
+        mix_script(dir, """
+        Application.ensure_all_started(:crypto)
+        callback =
+          Hering.MixAdapter.start("_build/test/lib/hering_demo/ebin", #{inspect(adapter_opts)})
+
+        case Process.whereis(Hering.Runtime.Registry) do
+          pid when is_pid(pid) -> Process.exit(pid, :kill)
+          _ -> :ok
+        end
+
+        wait = fn wait ->
+          if Process.whereis(Hering.Runtime.Registry) == nil do
+            :ok
+          else
+            Process.sleep(10)
+            wait.(wait)
+          end
+        end
+
+        wait.(wait)
+        callback.()
+        """)
+
+      assert failure_status != 0, "expected finalization failure: #{failure_output}"
+      assert failure_output =~ "Hering runtime finalization failed"
+      refute File.exists?(Path.join(dir, report_rel))
+      assert File.read!(unrelated_path) == "unrelated-sentinel\n"
+
+      {recovery_output, 0} = mix(dir, ["test", "--cover"], env: [{"MIX_ENV", "test"}])
+      assert recovery_output =~ "Hering coverage report: #{report_rel}"
+
+      fresh = assert_valid_report!(dir, report_rel)
+      assert fresh["files"] == previous["files"]
+      assert File.read!(unrelated_path) == "unrelated-sentinel\n"
+    end
   end
 
   describe "MixAdapter finalization" do
