@@ -142,6 +142,52 @@ defmodule Hering.IsolationTest do
     _, _ -> :ok
   end
 
+  defp spawn_elixir_script(dir, script) do
+    ebin = Application.app_dir(:hering, "ebin")
+
+    Port.open({:spawn_executable, System.find_executable("elixir")}, [
+      :binary,
+      :exit_status,
+      :stderr_to_stdout,
+      {:args, ["-pa", ebin, "-e", script]},
+      {:cd, dir}
+    ])
+  end
+
+  defp marker_path(label) do
+    Path.join(
+      System.tmp_dir!(),
+      "hering_wp31_#{label}_#{System.unique_integer([:positive])}"
+    )
+  end
+
+  defp dead_owner_metadata(run_id) do
+    boot_id =
+      case File.read("/proc/sys/kernel/random/boot_id") do
+        {:ok, body} -> String.trim(body)
+        {:error, _reason} -> "unknown-boot"
+      end
+
+    %{
+      "run_id" => run_id,
+      "os_pid" => "999999",
+      "boot_id" => boot_id,
+      "start_time" => "0"
+    }
+  end
+
+  defp write_dead_owner_lock!(dir, run_id) do
+    lock_dir = PublicationLock.lock_path(dir)
+    File.mkdir_p!(lock_dir)
+
+    File.write!(
+      Path.join(lock_dir, "owner.json"),
+      JSON.encode!(dead_owner_metadata(run_id)) <> "\n"
+    )
+
+    lock_dir
+  end
+
   defp barrier_project(name, opts \\ []) do
     ready =
       Path.join(
@@ -670,6 +716,392 @@ defmodule Hering.IsolationTest do
       assert stage_dirs(dir) == []
     after
       File.write!(release, "go")
+      close_port(port)
+    end
+  end
+
+  test "legacy read-then-rename stale reclaim can steal a live lock (negative control)" do
+    dir = new_project("lock_legacy", [])
+    write_dead_owner_lock!(dir, "dead_owner")
+    observed = PublicationLock.owner(dir)
+    assert observed["run_id"] == "dead_owner"
+
+    assert {:ok, live_lock} = PublicationLock.acquire(dir, "live_owner")
+    assert PublicationLock.owner(dir)["run_id"] == "live_owner"
+
+    quarantine = PublicationLock.lock_path(dir) <> ".legacy_quarantine"
+    assert :ok = File.rename(PublicationLock.lock_path(dir), quarantine)
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert File.dir?(quarantine)
+
+    assert :ok = PublicationLock.release(live_lock)
+    File.rm_rf!(quarantine)
+  end
+
+  test "malformed owner metadata and repeated release cannot affect a later owner" do
+    dir = new_project("lock_reuse", [])
+    lock_dir = PublicationLock.lock_path(dir)
+    File.mkdir_p!(lock_dir)
+    File.write!(Path.join(lock_dir, "owner.json"), "{not json")
+    assert PublicationLock.owner(dir) == nil
+
+    assert {:ok, first} = PublicationLock.acquire(dir, "same_run_id")
+    assert PublicationLock.owner(dir)["run_id"] == "same_run_id"
+    assert :ok = PublicationLock.release(first)
+    refute File.dir?(lock_dir)
+    assert :ok = PublicationLock.release(first)
+
+    assert {:ok, second} = PublicationLock.acquire(dir, "same_run_id")
+    assert PublicationLock.owner(dir)["run_id"] == "same_run_id"
+
+    assert :ok = PublicationLock.release(first)
+    assert File.dir?(lock_dir)
+    assert PublicationLock.owner(dir)["run_id"] == "same_run_id"
+
+    assert {:error, {:publish_busy, owner}} = PublicationLock.acquire(dir, "other_run_id")
+    assert owner["run_id"] == "same_run_id"
+
+    assert :ok = PublicationLock.release(second)
+    refute File.dir?(lock_dir)
+    assert PublicationLock.owner(dir) == nil
+  end
+
+  test "simultaneous OS-process admission elects one owner from stale metadata" do
+    dir = new_project("lock_race", [])
+    write_dead_owner_lock!(dir, "stale_dead_owner")
+    stale_report = write_stale_report!(dir)
+    stale_stage = Path.join([dir, "cover", ".hering-stage-stale_dead"])
+    File.mkdir_p!(stale_stage)
+    File.write!(Path.join(stale_stage, "marker"), "stale-stage")
+
+    go = marker_path("go")
+    release = marker_path("release")
+    winner = marker_path("winner")
+    busy = marker_path("busy")
+
+    on_exit(fn ->
+      File.rm(go)
+      File.rm(release)
+      File.rm(winner)
+      File.rm(busy)
+    end)
+
+    run_ids = for i <- 1..4, do: "race_#{i}"
+    ready_files = for id <- run_ids, do: marker_path("ready_#{id}")
+    on_exit(fn -> Enum.each(ready_files, &File.rm/1) end)
+
+    ports =
+      run_ids
+      |> Enum.zip(ready_files)
+      |> Enum.map(fn {run_id, ready} ->
+        script = """
+        root = #{inspect(dir)}
+        run_id = #{inspect(run_id)}
+        ready = #{inspect(ready)}
+        go = #{inspect(go)}
+        release = #{inspect(release)}
+        winner = #{inspect(winner)}
+        busy = #{inspect(busy)}
+        File.write!(ready, "ready")
+        wait = fn path, wait ->
+          if File.exists?(path), do: :ok, else: (Process.sleep(10); wait.(path, wait))
+        end
+
+        wait.(go, wait)
+
+        case Hering.Execution.PublicationLock.acquire(root, run_id) do
+          {:ok, lock} ->
+            File.write!(winner, run_id)
+            wait.(release, wait)
+            :ok = Hering.Execution.PublicationLock.release(lock)
+          {:error, {:publish_busy, _owner}} ->
+            File.write!(busy, run_id <> "\\n", [:append])
+          other ->
+            File.write!(busy, "ERROR " <> inspect(other) <> "\\n", [:append])
+            System.halt(2)
+        end
+        """
+
+        spawn_elixir_script(dir, script)
+      end)
+
+    try do
+      assert wait_until(fn -> Enum.all?(ready_files, &File.exists?/1) end, 30_000)
+      File.write!(go, "go")
+
+      assert wait_until(
+               fn ->
+                 busy_count =
+                   case File.read(busy) do
+                     {:ok, body} -> body |> String.split("\n", trim: true) |> length()
+                     {:error, _reason} -> 0
+                   end
+
+                 File.exists?(winner) and busy_count == 3
+               end,
+               30_000
+             )
+
+      winner_id = File.read!(winner)
+      assert winner_id in run_ids
+
+      busy_ids =
+        busy
+        |> File.read!()
+        |> String.split("\n", trim: true)
+        |> Enum.sort()
+
+      assert busy_ids == Enum.sort(run_ids -- [winner_id])
+      assert PublicationLock.owner(dir)["run_id"] == winner_id
+      assert File.dir?(PublicationLock.lock_path(dir))
+      assert File.exists?(stale_report)
+      assert File.read!(Path.join(stale_stage, "marker")) == "stale-stage"
+
+      File.write!(release, "go")
+
+      for port <- ports do
+        assert {0, _output} = await_port(port)
+      end
+
+      refute File.dir?(PublicationLock.lock_path(dir))
+      assert PublicationLock.owner(dir) == nil
+      assert {:ok, later} = PublicationLock.acquire(dir, "later_run")
+      assert :ok = PublicationLock.release(later)
+    after
+      File.write(go, "go")
+      File.write(release, "go")
+      Enum.each(ports, &close_port/1)
+    end
+  end
+
+  test "kernel releases publication ownership when the owner OS process is killed" do
+    dir = new_project("lock_owner_death", [])
+    acquired = marker_path("acquired")
+    failure = marker_path("acquire_failure")
+
+    on_exit(fn ->
+      File.rm(acquired)
+      File.rm(failure)
+    end)
+
+    script = """
+    root = #{inspect(dir)}
+    run_id = "owner_to_kill"
+    case Hering.Execution.PublicationLock.acquire(root, run_id) do
+      {:ok, _lock} ->
+        File.write!(#{inspect(acquired)}, run_id)
+        Process.sleep(:infinity)
+      other ->
+        File.write!(#{inspect(failure)}, inspect(other))
+    end
+    """
+
+    port = spawn_elixir_script(dir, script)
+
+    try do
+      assert wait_until(fn -> File.exists?(acquired) or File.exists?(failure) end, 30_000)
+      refute File.exists?(failure)
+      owner = PublicationLock.owner(dir)
+      assert owner["run_id"] == "owner_to_kill"
+      assert is_binary(owner["os_pid"])
+      assert File.dir?(PublicationLock.lock_path(dir))
+
+      assert {:error, {:publish_busy, busy_owner}} =
+               PublicationLock.acquire(dir, "parent_busy")
+
+      assert busy_owner["run_id"] == "owner_to_kill"
+
+      {_kill_output, 0} = System.cmd("kill", ["-KILL", owner["os_pid"]])
+      {status, _output} = await_port(port)
+      assert status != 0
+
+      assert {:ok, after_death} = PublicationLock.acquire(dir, "after_owner_death")
+      assert PublicationLock.owner(dir)["run_id"] == "after_owner_death"
+      assert :ok = PublicationLock.release(after_death)
+      refute File.dir?(PublicationLock.lock_path(dir))
+    after
+      close_port(port)
+    end
+  end
+
+  test "publication lock handle remains owned after the acquiring Erlang task exits" do
+    dir = new_project("lock_task_owner", [])
+
+    task = Task.async(fn -> PublicationLock.acquire(dir, "task_acquired") end)
+    assert {:ok, lock} = Task.await(task)
+    assert {:error, {:publish_busy, owner}} = PublicationLock.acquire(dir, "contender")
+    assert owner["run_id"] == "task_acquired"
+    assert :ok = PublicationLock.release(lock)
+    refute File.dir?(PublicationLock.lock_path(dir))
+  end
+
+  test "different project roots use independent publication locks" do
+    dir_a = new_project("lock_independent_a", [])
+    dir_b = new_project("lock_independent_b", [])
+
+    assert {:ok, lock_a} = PublicationLock.acquire(dir_a, "project_a")
+    assert {:ok, lock_b} = PublicationLock.acquire(dir_b, "project_b")
+    assert PublicationLock.owner(dir_a)["run_id"] == "project_a"
+    assert PublicationLock.owner(dir_b)["run_id"] == "project_b"
+    assert :ok = PublicationLock.release(lock_a)
+    assert PublicationLock.owner(dir_b)["run_id"] == "project_b"
+    assert :ok = PublicationLock.release(lock_b)
+    assert PublicationLock.owner(dir_a) == nil
+    assert PublicationLock.owner(dir_b) == nil
+  end
+
+  test "stale and malformed publication metadata is replaced by the next controller" do
+    dir =
+      new_project("stale_metadata_recovery", [
+        {"lib/counter.ex",
+         "defmodule HeringIsoStaleMeta.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/counter_test.exs",
+         """
+         defmodule HeringIsoStaleMetaTest do
+           use ExUnit.Case, async: true
+
+           test "works" do
+             assert HeringIsoStaleMeta.Counter.value() == :ok
+           end
+         end
+         """}
+      ])
+
+    write_dead_owner_lock!(dir, "dead_owner")
+    write_stale_report!(dir)
+    stale_stage = Path.join([dir, "cover", ".hering-stage-dead"])
+    File.mkdir_p!(stale_stage)
+    File.write!(Path.join(stale_stage, "marker"), "stale")
+
+    {first_output, first_status} = run_mix_hering(dir)
+    assert first_status == 0, first_output
+    read_report!(dir)
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
+
+    malformed_lock = PublicationLock.lock_path(dir)
+    File.mkdir_p!(malformed_lock)
+    File.write!(Path.join(malformed_lock, "owner.json"), "{not json")
+    assert PublicationLock.owner(dir) == nil
+    write_stale_report!(dir)
+
+    {second_output, second_status} = run_mix_hering(dir)
+    assert second_status == 0, second_output
+    read_report!(dir)
+    refute File.read!(report_path(dir)) == JSON.encode!(%{"stale" => true}) <> "\n"
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
+  end
+
+  test "worker timeout descendant survives without corrupting a later run" do
+    marker = marker_path("descendant")
+    started = marker_path("descendant_started")
+    release_descendant = marker_path("descendant_release")
+    on_exit(fn -> Enum.each([marker, started, release_descendant], &File.rm/1) end)
+
+    dir =
+      new_project("timeout_descendant", [
+        {"lib/counter.ex",
+         "defmodule HeringIsoDescendant.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/slow_test.exs",
+         """
+         defmodule HeringIsoDescendantTest do
+           use ExUnit.Case, async: true
+
+           test "hangs with descendant" do
+             assert HeringIsoDescendant.Counter.value() == :ok
+             File.write!(#{inspect(started)}, "started")
+             System.cmd("sh", [
+               "-c",
+               "while [ ! -f #{release_descendant} ]; do sleep 0.1; done; echo descendant >> #{marker}"
+             ])
+             Process.sleep(:infinity)
+           end
+         end
+         """}
+      ])
+
+    write_stale_report!(dir)
+    task = Task.async(fn -> run_mix_hering(dir, [{"HERING_WORKER_TIMEOUT_MS", "10000"}]) end)
+    assert wait_until(fn -> File.exists?(started) end, 20_000)
+    {timeout_output, timeout_status} = Task.await(task, 30_000)
+    assert timeout_status != 0, timeout_output
+    refute File.exists?(report_path(dir))
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
+
+    File.write!(
+      Path.join(dir, "test/slow_test.exs"),
+      """
+      defmodule HeringIsoDescendantRecoveryTest do
+        use ExUnit.Case, async: true
+
+        test "recovery works" do
+          assert HeringIsoDescendant.Counter.value() == :ok
+        end
+      end
+      """
+    )
+
+    {recovery_output, recovery_status} = run_mix_hering(dir)
+    assert recovery_status == 0, recovery_output
+
+    report = read_report!(dir)
+    File.write!(release_descendant, "go")
+    assert wait_until(fn -> File.exists?(marker) end, 5_000)
+    Process.sleep(100)
+    assert read_report!(dir) == report
+    assert Enum.any?(report["sites"], &(&1["kind"] == "function" and &1["hits"] > 0))
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
+  end
+
+  test "orphan worker from a killed controller cannot publish into a later run" do
+    {dir, ready, release} = barrier_project("orphan_live")
+    port = start_mix_hering_port(dir)
+
+    try do
+      assert wait_until(fn ->
+               File.exists?(ready) and File.dir?(PublicationLock.lock_path(dir)) and
+                 length(stage_dirs(dir)) == 1
+             end)
+
+      old_owner = PublicationLock.owner(dir)
+      old_run_id = old_owner["run_id"]
+      controller_pid = old_owner["os_pid"]
+      {_kill_output, 0} = System.cmd("kill", ["-KILL", controller_pid])
+      {old_status, _old_output} = await_port(port)
+      assert old_status != 0
+      assert File.dir?(PublicationLock.lock_path(dir))
+
+      recovery_port = start_mix_hering_port(dir)
+
+      try do
+        assert wait_until(
+                 fn ->
+                   owner = PublicationLock.owner(dir)
+
+                   is_map(owner) and owner["run_id"] != old_run_id and
+                     length(stage_dirs(dir)) == 1
+                 end,
+                 30_000
+               )
+
+        File.write!(release, "go")
+        {recovery_status, recovery_output} = await_port(recovery_port)
+        assert recovery_status == 0, recovery_output
+
+        report = read_report!(dir)
+        Process.sleep(300)
+        assert read_report!(dir) == report
+        refute File.dir?(PublicationLock.lock_path(dir))
+        assert stage_dirs(dir) == []
+      after
+        File.write(release, "go")
+        close_port(recovery_port)
+      end
+    after
+      File.write(release, "go")
       close_port(port)
     end
   end

@@ -31,6 +31,7 @@ defmodule Hering.Execution.Worker do
   @timeout_env "HERING_WORKER_TIMEOUT_MS"
   @original_build_env "HERING_WORKER_ORIGINAL_BUILD_PATH"
   @controller_pid_env "HERING_WORKER_CONTROLLER_PID"
+  @controller_start_env "HERING_WORKER_CONTROLLER_START"
   @default_timeout_ms 900_000
   @timeout_exit_status 124
   @conflict_exit_status 75
@@ -75,11 +76,18 @@ defmodule Hering.Execution.Worker do
         work_root = Path.join(System.tmp_dir!(), "hering-worker-#{run_id}")
         {build_dir, original_build_dir} = prepare_isolated_build(root, work_root)
 
+        controller_start =
+          case PublicationLock.owner(root) do
+            %{"start_time" => start} when is_binary(start) -> start
+            _other -> ""
+          end
+
         env = [
           {String.to_charlist(@worker_env), ~c"1"},
           {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
           {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
           {String.to_charlist(@controller_pid_env), String.to_charlist(System.pid())},
+          {String.to_charlist(@controller_start_env), String.to_charlist(controller_start)},
           {~c"MIX_ENV", ~c"test"},
           {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)},
           {String.to_charlist(@original_build_env), String.to_charlist(original_build_dir)}
@@ -100,6 +108,7 @@ defmodule Hering.Execution.Worker do
           end
         after
           File.rm_rf(stage_dir)
+          cleanup_stale_stages(cover_dir)
           File.rm_rf(work_root)
         end
 
@@ -144,6 +153,7 @@ defmodule Hering.Execution.Worker do
     run_id = System.get_env(@run_id_env)
     stage_dir = System.get_env(@stage_env)
     controller_pid = System.get_env(@controller_pid_env)
+    controller_start = System.get_env(@controller_start_env)
 
     # Remove controller markers before user tests run so a nested invocation is
     # not mistaken for this worker mode.
@@ -151,16 +161,17 @@ defmodule Hering.Execution.Worker do
     System.delete_env(@run_id_env)
     System.delete_env(@stage_env)
     System.delete_env(@controller_pid_env)
+    System.delete_env(@controller_start_env)
 
     if not (is_binary(run_id) and is_binary(stage_dir)) do
       Mix.raise("Hering worker requires controller stage environment")
     end
 
-    start_controller_watchdog(controller_pid, stage_dir)
+    start_controller_watchdog(controller_pid, controller_start, stage_dir)
     File.mkdir_p!(stage_dir)
 
     try do
-      execute_worker(args, run_id, stage_dir)
+      execute_worker(args, run_id, stage_dir, controller_pid, controller_start)
     rescue
       exception ->
         write_status(stage_dir, %{
@@ -182,7 +193,7 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp execute_worker(args, run_id, stage_dir) do
+  defp execute_worker(args, run_id, stage_dir, controller_pid, controller_start) do
     compile_dir = compile_mirror_dir(run_id)
 
     case Hering.MixAdapter.instrument_worker_project(compile_dir: compile_dir) do
@@ -203,6 +214,8 @@ defmodule Hering.Execution.Worker do
             kind, reason -> {:error, "#{kind}: #{inspect(reason)}"}
           end
 
+        ensure_controller_alive!(controller_pid, controller_start, stage_dir)
+
         finish_result =
           try do
             Hering.MixAdapter.finish_project(state, output: stage_dir, announce: false)
@@ -211,6 +224,8 @@ defmodule Hering.Execution.Worker do
           catch
             kind, reason -> {:error, {:report_exit, kind, reason}}
           end
+
+        ensure_controller_alive!(controller_pid, controller_start, stage_dir)
 
         case {test_outcome, finish_result} do
           {:ok, {:ok, _report, _path}} ->
@@ -458,14 +473,13 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  alias Hering.Execution.PublicationLock
+  defp start_controller_watchdog(nil, _controller_start, _stage_dir), do: :ok
 
-  defp start_controller_watchdog(nil, _stage_dir), do: :ok
-
-  defp start_controller_watchdog(controller_pid, stage_dir) when is_binary(controller_pid) do
+  defp start_controller_watchdog(controller_pid, controller_start, stage_dir)
+       when is_binary(controller_pid) do
     case Integer.parse(String.trim(controller_pid)) do
       {_pid, ""} ->
-        spawn(fn -> watch_controller(controller_pid, stage_dir) end)
+        spawn(fn -> watch_controller(controller_pid, controller_start, stage_dir) end)
         :ok
 
       _ ->
@@ -473,16 +487,26 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp watch_controller(controller_pid, stage_dir) do
+  defp watch_controller(controller_pid, controller_start, stage_dir) do
     Process.sleep(200)
 
-    if PublicationLock.process_alive?(controller_pid) do
-      watch_controller(controller_pid, stage_dir)
+    if PublicationLock.process_alive?(controller_pid, controller_start) do
+      watch_controller(controller_pid, controller_start, stage_dir)
     else
       File.rm_rf(stage_dir)
       System.halt(1)
     end
   end
+
+  defp ensure_controller_alive!(controller_pid, controller_start, stage_dir)
+       when is_binary(controller_pid) and controller_pid != "" do
+    if not PublicationLock.process_alive?(controller_pid, controller_start) do
+      File.rm_rf(stage_dir)
+      System.halt(1)
+    end
+  end
+
+  defp ensure_controller_alive!(_controller_pid, _controller_start, _stage_dir), do: :ok
 
   defp new_run_id do
     "run_" <>
