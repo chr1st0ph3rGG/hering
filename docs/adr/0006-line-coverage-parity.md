@@ -162,3 +162,32 @@ here. The owner must choose one of the following bounded next steps:
 Stop at this decision gate until the owner approves a bounded next step.
 Independent review/acceptance is required; no Hex publication or protected
 branch merge is authorized by this ADR.
+
+## Addendum: Owner selected option 1; WP40.3 parity trial failed
+
+The owner approved option 1 for WP40.3 (`:cover` exclusively as the line
+backend in the isolated BEAM worker, one test execution, preserve existing
+Hering instrumentation and measurements, prove actual parity). A bounded
+implementation attempt integrated `:cover.compile_beam/1` over already
+Hering-instrumented worker beams in a single suite run and added report
+identity `instrumentation.config.line_backend = "otp_cover"`.
+
+Result: **exact parity failed on the WP40.2 deterministic rich fixture on
+Elixir 1.20.5 / OTP 28.5** (all mode commands exited 0, so this is not a test
+or oracle failure). Unmodified Mix `:cover` baseline: 44 executable lines /
+37 covered. `:cover` over Hering-instrumented worker beams: 39 lines / 32
+covered. Seven native-only executable lines, two Hering-only lines, and one
+call-count mismatch (`lib/line_fixtures.ex:30`: native 4, Hering 2). Details
+and raw evidence are recorded in `.hering/evidence/WP40.3.md` and
+`.hering/evidence/wp403/`.
+
+A minimal line-metadata experiment repaired simple literal-body fixture
+differences but not multiline boolean conditions, case/rescue literal arms,
+compile-time attribute bodies, or extra generated definition lines. Closing
+these differences would require broader changes to Hering's source-AST
+rewriting/line metadata or a second baseline execution, both outside the
+approved single-execution preservation scope. The partial production
+integration was reverted; no `:cover` dependency, SPEC/schema change, or
+report identity change remains on this branch. Exact parity and therefore
+the WP40.3 acceptance gate remain unmet. A new explicit owner decision is
+required before further implementation.
