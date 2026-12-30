@@ -3,6 +3,8 @@
 ## Purpose
 A deterministic, independent Elixir coverage engine for CI and agent-driven development. It must answer which source entities were not exercised and allow strict quality gates. The canonical output is a machine-readable inventory plus observed hit counts, not a percentage-only report.
 
+The measurement is best effort: the public Elixir compiler interfaces do not provide safe, exhaustive source-level resolution and transformation (ADR 0004). Exact hit counts are the requirement for correctly instrumented, finalized sites; exhaustive discovery, arbitrary macro fidelity and detection of every unsupported construct are not guaranteed. A `complete` evidence claim or passing strict gate is not proof of complete coverage of the original program. Detected unsupported/unknown evidence still fails strict completeness; existing fidelity, counting and release requirements remain acceptance targets, not waived by this limitation.
+
 ## Scope and compatibility
 Elixir 1.18+ / OTP 27+ proposed compatibility floor; validate tested pairs (1.18/27, 1.20/29 or documented compatible patch releases). Linux first. MIT. No required third-party runtime dependency for v0.1, no dependency on :cover, and no global VM patch. Use a separate coverage build or isolated recompilation with debug information; restore original module state or terminate the isolated VM. Elixir source-level metrics first; Erlang and Gleam are future language adapters. Investigate Kabeam and any compatible upstream instrumentation before selecting an approach; no assumption that they implement this contract.
 

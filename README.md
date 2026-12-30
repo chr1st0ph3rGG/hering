@@ -3,18 +3,29 @@
 </p>
 
 <h1 align="center">Hering</h1>
-<p align="center"><strong>Coverage without red herrings.</strong></p>
+<p align="center"><strong>Coverage with less red herrings.</strong></p>
 <p align="center">Independent source-level coverage for Elixir, built for humans and autonomous coding agents.</p>
 
 [![CI](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Source-level coverage for Elixir: line, statement, function-clause,
-branch and condition coverage, with exact hit counts and JSON evidence for
-CI and coding agents.
+Best-effort source-level coverage for Elixir: line, statement, function-clause,
+branch and condition coverage, with observed hit counts for instrumented sites
+and JSON evidence for CI and coding agents.
 
 **Experimental.** Tested on Linux with Elixir 1.18.4/OTP 27.3.4 and
 1.20.5/OTP 28.5. Not published as a stable release.
+
+**Best effort, not a coverage guarantee.** Elixir does not expose a public
+compiler transformation hook that preserves both complete source-level identity
+and resolved semantics. Hering uses conservative Source-AST instrumentation;
+macro expansion, lexical resolution and source mapping can leave blind spots.
+Counts aim to be exact for correctly instrumented, finalized sites, but even
+`complete` or a passing strict gate is not proof that every executable site was
+found or that arbitrary instrumented programs are semantically identical.
+Detected unsupported and unknown evidence must continue to fail strict gates;
+best effort is not permission to hide missing coverage. Use coverage alongside
+semantic tests and review. See the [compiler decision](docs/adr/0004-compiler-assisted-instrumentation.md).
 
 ## Quick start
 
@@ -154,10 +165,13 @@ Other limitations:
 - No compile-time decision coverage or compound default argument coverage.
 - No Erlang/Gleam instrumenter, mutation testing or automatic test generation.
 - Join measured tasks before finalization; known live writers make evidence incomplete.
-- Avoid simultaneous runs in the same checkout (busy exit 75). Default worker
+- Avoid simultaneous runs in the same checkout (busy exit 75); stale-lock recovery
+  has a pending concurrency regression investigation (WP31). Default worker
   timeout is 15 minutes; override with `HERING_WORKER_TIMEOUT_MS` (milliseconds).
 - Failing tests can still publish a report; worker/compile failure or timeout does not.
-- Diff mapping lacks full source spans and can miss a decision depending on hunk context.
+- Diff mapping lacks full source spans and may miss a decision depending on hunk context (WP32).
+- Source freshness does not establish full build freshness: tool/runtime,
+  dependencies and compile-time inputs are not all bound into the snapshot (WP33).
 
 Full details: [Support matrix](docs/SUPPORT.md) and
 [compiler decision](docs/adr/0004-compiler-assisted-instrumentation.md).
@@ -177,7 +191,7 @@ MIX_ENV=test mix hering.gate \
 - `--source-root DIR` or `--snapshot ID` is mandatory.
 - `--allow-zero` permits zero eligible sites, not incomplete evidence.
 
-**100% of supported sites is not necessarily complete coverage.**
+**100% of inventoried sites is not proof of exhaustive coverage.**
 Inspect `completeness`: `complete`, `incomplete` or `unknown`.
 An incomplete/unknown required metric fails the gate even at 100%.
 A successful `mix hering` run alone is not a gate pass. Unsupported sites
@@ -227,7 +241,8 @@ worker overhead, from commit `05699df`, not the current revision.
 
 [Support](docs/SUPPORT.md) · [Agent integration](docs/AGENT_INTEGRATION.md) ·
 [Specification](docs/SPEC.md) · [Architecture](docs/adr/0001-instrumentation.md) ·
-[Contributing](AGENTS.md) · [Work packages](harness/work-packages.json)
+[Contributing](AGENTS.md) · [Work packages](harness/work-packages.json) ·
+[Best-effort hardening backlog](docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
 
 The name is a nod to [Istanbul](https://istanbul.js.org/), Denmark's textile
 city Herning (misread as Hering), and the red herring of mistaking line
