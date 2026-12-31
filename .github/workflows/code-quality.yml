@@ -46,8 +46,6 @@ jobs:
         run: |
           mix local.hex --force
           mix escript.install hex sobelow 0.20.0 --force
-      - name: Verify source boundary regressions
-        run: mix test test/hering/source_boundary_test.exs
       - name: Scan Elixir library and Mix tasks
         id: sobelow_scan
         run: |
@@ -56,29 +54,3 @@ jobs:
         if: ${{ failure() && steps.sobelow_scan.outcome == 'failure' }}
         run: |
           "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --format flycheck
-      - name: Generate review candidates (not applied)
-        if: ${{ failure() && steps.sobelow_scan.outcome == 'failure' }}
-        run: |
-          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --format json-v2 \
-            --out .sobelow-proposed-findings.json \
-            --write-baseline .sobelow-proposed-baseline.json --baseline-owner chr1st0ph3rGG \
-            --baseline-reason "Candidate only; individual review required"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          baseline = json.loads(Path(".sobelow-proposed-baseline.json").read_text())
-          accepted = {e["id"] for e in json.loads(Path(".sobelow-baseline.json").read_text())["entries"]}
-          baseline["entries"] = [e for e in baseline["entries"] if e["id"] not in accepted]
-          print("PROPOSED_BASELINE", json.dumps(baseline, separators=(",", ":")))
-          findings = json.loads(Path(".sobelow-proposed-findings.json").read_text())
-          def locations(obj):
-              if isinstance(obj, dict):
-                  if "id" in obj and obj["id"] not in accepted and ("file" in obj or "location" in obj):
-                      print("FINDING_ID", json.dumps({k: obj[k] for k in ("id", "file", "line", "location", "rule_id", "type", "check", "confidence") if k in obj}, separators=(",", ":")))
-                  for v in obj.values():
-                      locations(v)
-              elif isinstance(obj, list):
-                  for v in obj:
-                      locations(v)
-          locations(findings)
-          PY

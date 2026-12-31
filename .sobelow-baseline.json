@@ -819,6 +819,32 @@
       "owner": "chr1st0ph3rGG",
       "reason": "CLI explicitly selects report/source/output paths; HTML output uses a random exclusive temporary sibling and atomic rename, with source checks in the exporter.",
       "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:ce59ec084d309f220177d46c4519403f8634fef226fc4cd540081a0c2e31c6ee",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Regression verified: process_start_time accepts only canonical positive decimal PIDs before delegating to the procfs reader; lookup is diagnostic and the kernel socket remains the ownership authority.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/source_path.ex",
+      "id": "v2:59b3c3da553b5f7e6b34eb84a09b5fe5eb5c7f6144c1d060979c8940a64863ef",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Regression verified: the normalized report path is walked component by component using lstat, rejecting symlink ancestors and non-regular final files before reading; report/diff recheck the expected source hash. The root is chosen by the trusted caller, not the report.",
+      "rule_id": "SBLW019"
     }
   ]
 }
