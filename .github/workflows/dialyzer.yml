@@ -81,7 +81,27 @@ jobs:
             [plt] = System.argv()
             files = Path.wildcard("_build/dev/lib/hering/ebin/*.beam")
             if files == [], do: raise("No Hering BEAM files")
+            # Diagnostic only: the API strips the internal function ID.
+            # Trace the pre-format warning list without changing analyzer output.
+            parent = self()
+            tracer = spawn(fn ->
+              receive do
+                {:trace, _pid, :call, {:dialyzer_cl, :set_warning_id, [details, _]}} ->
+                  send(parent, {:warning_details, details})
+              end
+            end)
+            {:module, :dialyzer_cl} = :code.ensure_loaded(:dialyzer_cl)
+            :erlang.trace_pattern({:dialyzer_cl, :set_warning_id, 2}, true, [:local])
+            :erlang.trace(self(), true, [:call, {:tracer, tracer}])
             warnings = :dialyzer.run(files: Enum.map(files, &String.to_charlist/1), init_plt: String.to_charlist(plt), get_warnings: true)
+            :erlang.trace(self(), false, [:call])
+            :erlang.trace_pattern({:dialyzer_cl, :set_warning_id, 2}, false, [:local])
+            receive do
+              {:warning_details, details} ->
+                IO.inspect(details, label: "Warning details with function IDs", limit: :infinity, printable_limit: :infinity)
+            after
+              1000 -> IO.puts("No internal warning details captured")
+            end
             Enum.each(warnings, &IO.inspect(&1, limit: :infinity, printable_limit: :infinity))
             if warnings != [], do: System.halt(2)
           ' "$RUNNER_TEMP/hering.plt"

@@ -6,7 +6,7 @@ and can be started manually. No analysis tool is a Hering package dependency.
 
 | Workflow | Scope | Initial policy |
 | --- | --- | --- |
-| Code quality / Credo | Production Elixir (`lib/**/*.ex` and `mix.exs`) | Strict findings are visible as a failed check. |
+| Code quality / Credo | Production Elixir (`lib/**/*.ex` and `mix.exs`) | Strict findings are reviewed individually; new or changed findings fail the check. |
 | Code quality / Sobelow | Elixir library, Mix tasks and scripts | New or changed findings at any confidence and partial scans fail the check. Reviewed individual occurrences are recorded in the v2 baseline. No Phoenix router is assumed. |
 | Dialyzer | Compiled production Hering BEAMs | Type discrepancies fail the check; library PLT is built separately. |
 | CodeQL | Python and GitHub Actions | Findings appear in GitHub Code scanning; workflow status indicates analysis execution, not absence of findings. |
@@ -17,9 +17,13 @@ checks should become mandatory. Sobelow's owner-approved v2 review baseline
 records each accepted occurrence, its evidence, owner and contextual reason;
 no whole rule, file or confidence level is ignored. Never regenerate or
 apply the baseline automatically. Do not rewrite AST code just to satisfy a
-complexity metric. Credo excludes tests by
-scope, not by individual finding; deliberate negative fixtures remain covered
-by ordinary CI. The tools do not replace the oracle or semantic differential
+complexity metric. Credo's `.credo-review.json` records individual reviewed style, design and
+refactoring diagnostics, including the check, message, scope and nearby source
+hash. Its independent `harness/check_credo.py` consumes each match only once;
+new diagnostics, altered message/severity/context, malformed analyzer output and
+analysis failures fail CI. Warning-category findings cannot use this baseline.
+Test fixtures are excluded by analysis scope and remain covered by ordinary CI.
+The baseline is not regenerated automatically; review changes explicitly. The tools do not replace the oracle or semantic differential
 tests, and a passing run does not prove correctness or security.
 
 Credo and Sobelow are installed as version-pinned standalone escripts on an
