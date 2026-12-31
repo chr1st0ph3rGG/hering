@@ -86,6 +86,20 @@ jobs:
           path: ${{ runner.temp }}/hering-1.20-28
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
+      - name: Generate minimal Shields.io endpoint payloads
+        if: steps.scope.outputs.target != ''
+        working-directory: coverage-store
+        run: |
+          set -euo pipefail
+          for runtime in 1.18-27 1.20-28; do
+            source="$RUNNER_TEMP/hering-$runtime/cover/hering.json"
+            if [[ ! -f "$source" ]]; then
+              source="$RUNNER_TEMP/hering-$runtime/hering.json"
+            fi
+            test -f "$source"
+            test ! -L "$source"
+            python3 .github/scripts/coverage_badges.py "$source" "$RUNNER_TEMP/hering-badges/$runtime"
+          done
       - name: Update static report store
         if: steps.scope.outputs.target != ''
         working-directory: coverage-store
@@ -116,8 +130,12 @@ jobs:
             test -s "$source"
             mkdir -p "$TARGET/$runtime"
             cp -- "$source" "$TARGET/$runtime/index.html"
+            mkdir -p "$TARGET/$runtime/badges"
+            for metric in line statement function branch condition; do
+              cp -- "$RUNNER_TEMP/hering-badges/$runtime/$metric.json" "$TARGET/$runtime/badges/$metric.json"
+            done
           done
-          # Never evaluate or execute the downloaded HTML. Only copy the two reports.
+          # Never execute downloaded HTML. Publish only the two reports and minimal badge payloads.
           cat > "$TARGET/index.html" <<EOF
           <!doctype html>
           <html lang="en"><meta charset="utf-8"><title>Hering coverage</title>
