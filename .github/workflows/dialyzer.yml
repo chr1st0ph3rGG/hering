@@ -75,4 +75,4 @@ jobs:
           test -s "$RUNNER_TEMP/hering.plt"
       - name: Analyze production BEAMs
         run: |
-          dialyzer --plt "$RUNNER_TEMP/hering.plt" _build/dev/lib/hering/ebin
+          dialyzer --raw --plt "$RUNNER_TEMP/hering.plt" _build/dev/lib/hering/ebin

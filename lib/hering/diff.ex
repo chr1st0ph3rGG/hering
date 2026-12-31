@@ -743,9 +743,6 @@ defmodule Hering.Diff do
 
       {:error, reason} ->
         {:error, reason}
-
-      other ->
-        {:error, {:unexpected_parse_result, other}}
     end
   end
 
