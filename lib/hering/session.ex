@@ -165,7 +165,7 @@ defmodule Hering.Session do
     case start_fixture(path, opts) do
       {:ok, session} ->
         try do
-          result = apply(session.module, :run, [scenario])
+          result = session.module.run(scenario)
           finish(session, result)
         rescue
           exception -> {:error, {:exception, exception}}

@@ -311,16 +311,10 @@ defmodule Hering.Instrumentation.Context do
       Map.has_key?(ctx.modules, target) ->
         info = Map.fetch!(ctx.modules, target)
 
-        cond do
-          member?(info.public_macros, name, arity) -> :remote_macro
-          true -> :function
-        end
+        if member?(info.public_macros, name, arity), do: :remote_macro, else: :function
 
       loaded?(target) ->
-        cond do
-          macro_exported?(target, name, arity) -> :remote_macro
-          true -> :function
-        end
+        if macro_exported?(target, name, arity), do: :remote_macro, else: :function
 
       MapSet.member?(ctx.requires, target) or imported_module?(ctx, target) ->
         :unknown_macro

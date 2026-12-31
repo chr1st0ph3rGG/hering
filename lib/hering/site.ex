@@ -12,6 +12,16 @@ defmodule Hering.Site do
   @enforce_keys [:id, :file, :line, :column, :kind, :outcome, :hits]
   defstruct [:id, :file, :line, :column, :kind, :outcome, :hits]
 
+  @type t :: %__MODULE__{
+          id: String.t(),
+          file: String.t(),
+          line: pos_integer(),
+          column: pos_integer(),
+          kind: String.t(),
+          outcome: String.t() | nil,
+          hits: non_neg_integer()
+        }
+
   @doc "All valid site kinds in canonical summary order."
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds

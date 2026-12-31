@@ -596,9 +596,8 @@ defmodule Hering.Diff do
     |> Enum.filter(&MapSet.member?(touched_paths, &1["path"]))
     |> Enum.reduce({%{}, []}, fn file, {analyses, failures} ->
       path = file["path"]
-      absolute_path = Path.join(source_root, path)
 
-      case File.read(absolute_path) do
+      case Hering.SourcePath.read_regular(source_root, path) do
         {:ok, content} ->
           if sha256(content) == file["sha256"] do
             case analyze_source(content) do
@@ -744,9 +743,6 @@ defmodule Hering.Diff do
 
       {:error, reason} ->
         {:error, reason}
-
-      other ->
-        {:error, {:unexpected_parse_result, other}}
     end
   end
 

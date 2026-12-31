@@ -1,0 +1,84 @@
+name: Dialyzer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dialyzer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MIX_ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
+      - name: Compile Hering
+        run: mix compile --warnings-as-errors
+      - name: Expose Elixir libraries to OTP Dialyzer
+        run: |
+          elixir_libs="$(elixir -e 'IO.puts(Path.dirname(to_string(:code.lib_dir(:elixir))))')"
+          echo "ERL_LIBS=$elixir_libs" >> "$GITHUB_ENV"
+      - name: Compile Hex with debug information for the PLT
+        run: |
+          git clone --quiet --depth 1 --branch v2.8.0 https://github.com/hexpm/hex.git "$RUNNER_TEMP/hex-source"
+          test "$(git -C "$RUNNER_TEMP/hex-source" rev-parse HEAD)" = "a0e90d9519aebef0bc49b679a8caa9869e76b1e3"
+          cd "$RUNNER_TEMP/hex-source"
+          MIX_ENV=dev mix compile
+      - name: Build library PLT
+        run: |
+          # The installed production Hex archive strips debug info; use the pinned dev build.
+          hex_ebin="$RUNNER_TEMP/hex-source/_build/dev/lib/hex/ebin"
+          test -f "$hex_ebin/Elixir.Hex.beam"
+          # Hex 2.8.0 contains one reference to a nonexistent upstream type.
+          # Keep the diagnostic visible and accept only that exact library warning
+          # while building the PLT. Hering analysis below retains normal warnings.
+          set +e
+          dialyzer --build_plt --output_plt "$RUNNER_TEMP/hering.plt" \
+            --apps erts kernel stdlib compiler crypto tools syntax_tools parsetools \
+            asn1 public_key ssl inets runtime_tools mnesia sasl ssh \
+            elixir mix logger eex iex ex_unit "$hex_ebin" 2>&1 | tee "$RUNNER_TEMP/hering-plt.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -eq 2 ]; then
+            python3 - "$RUNNER_TEMP/hering-plt.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text()
+          allowed = (
+              r"\s*Creating PLT [^\n]+\.\.\.\s*\n"
+              r"Unknown types:\s*\n"
+              r"\s*'Elixir\.Hex\.Solver\.Requirement':t/0 "
+              r"\(lib/hex/solver\.ex:28:49\)\s*\n"
+              r"\s*done in [^\n]+\s*\n"
+              r"\s*done \(warnings were emitted\)\s*"
+          )
+          if not re.fullmatch(allowed, output):
+              sys.exit("Unexpected PLT warnings; refusing to continue")
+          print("Accepted known upstream Hex 2.8.0 type diagnostic for PLT construction only")
+          PY
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          test -s "$RUNNER_TEMP/hering.plt"
+      - name: Test review matching
+        run: elixir harness/test_dialyzer_review.exs
+      - name: Analyze production BEAMs
+        run: |
+          # Use the public API because OTP 28's --raw printer double-normalizes warning IDs.
+          elixir -r harness/dialyzer_review.exs -e '
+            [plt] = System.argv()
+            HeringDialyzerReview.run(plt, File.cwd!())
+          ' "$RUNNER_TEMP/hering.plt"

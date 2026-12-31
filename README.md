@@ -8,6 +8,9 @@
 
 <p align="center">
   <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/ci.yml?branch=main&amp;label=CI&amp;logo=github&amp;style=flat-square" /></a>
+  <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/code-quality.yml"><img alt="Code quality" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/code-quality.yml?branch=main&amp;label=Code%20quality&amp;style=flat-square" /></a>
+  <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/dialyzer.yml"><img alt="Dialyzer" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/dialyzer.yml?branch=main&amp;label=Dialyzer&amp;style=flat-square" /></a>
+  <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/codeql.yml?branch=main&amp;label=CodeQL&amp;style=flat-square" /></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?label=License&amp;style=flat-square" /></a>
 </p>
 <p align="center">
@@ -311,6 +314,7 @@ line parity in all three repetitions, so no valid Hering median is reported.
 [Support](docs/SUPPORT.md) · [Agent integration](docs/AGENT_INTEGRATION.md) ·
 [Specification](docs/SPEC.md) · [Architecture](docs/adr/0001-instrumentation.md) ·
 [Contributing](AGENTS.md) · [Issues](https://github.com/chr1st0ph3rGG/hering/issues) ·
+[Code quality and security](docs/CODE_QUALITY.md) ·
 [Historical development plans](docs/superpowers/plans/README.md)
 
 The name is a nod to [Istanbul](https://istanbul.js.org/), Denmark's textile

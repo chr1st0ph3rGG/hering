@@ -310,6 +310,14 @@ defmodule Hering.Execution.PublicationLock do
   end
 
   defp process_start_time(pid) when is_binary(pid) do
+    if Regex.match?(~r/\A[1-9][0-9]*\z/, pid) do
+      read_process_start_time(pid)
+    else
+      nil
+    end
+  end
+
+  defp read_process_start_time(pid) do
     case File.read("/proc/#{pid}/stat") do
       {:ok, stat} ->
         case String.split(stat, ") ", parts: 2) do

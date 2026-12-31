@@ -1,0 +1,60 @@
+name: Code quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  credo:
+    name: Credo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
+      - name: Install standalone Credo
+        run: |
+          mix local.hex --force
+          mix escript.install hex credo 1.7.19 --force
+      - name: Test review matching
+        run: python3 -m unittest discover -s harness -p test_check_credo.py
+      - name: Analyze production Elixir code
+        run: |
+          status=0
+          "$HOME/.mix/escripts/credo" suggest --strict --format json > "$RUNNER_TEMP/credo.json" || status=$?
+          python3 harness/check_credo.py "$RUNNER_TEMP/credo.json" .credo-review.json "$status"
+
+  sobelow:
+    name: Sobelow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
+      - name: Install standalone Sobelow
+        run: |
+          mix local.hex --force
+          mix escript.install hex sobelow 0.20.0 --force
+      - name: Scan Elixir library and Mix tasks
+        id: sobelow_scan
+        run: |
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --summary --format github --exit low
+      - name: Print finding locations for review
+        if: ${{ failure() && steps.sobelow_scan.outcome == 'failure' }}
+        run: |
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --format flycheck
