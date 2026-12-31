@@ -219,10 +219,15 @@ Implementation summary:
   line sites during report finalization; statement/function/branch/condition
   sites and hits are untouched.
 - Both runs load `Hering.Execution.SuiteResultFormatter`, which writes sorted
-  test identifiers/outcomes to JSON. The worker compares baseline and worker
-  result sets after its suite; any missing file or difference aborts before
-  report publication. Equal failing test suites remain publishable with the
-  non-zero test exit status, preserving existing behavior.
+  test identifiers/outcomes to JSON. The reference and worker also record a
+  canonical source manifest (`files` path/SHA-256 over the supported Elixir
+  scope); the reference compares its manifest around its run, the worker checks
+  its manifest against the reference manifest, and the controller rechecks the
+  staged report against the reference manifest and current sources before
+  publication. Any mismatch fails without a report; equal failing test suites
+  remain publishable with the non-zero test exit status, preserving existing
+  behavior. Source identity only binds the two runs and does not claim build
+  freshness or reproducible builds.
 - Report provenance uses a distinct instrumentation identity
   (`line_backend = "otp_cover_separate_run"`,
   `line_origin = "isolated_mix_test_cover_reference"`,

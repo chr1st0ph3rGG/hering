@@ -11,10 +11,13 @@ defmodule Mix.Tasks.Hering do
 
   Both runs receive the same test selection, explicit ExUnit seed and
   formatter flags. The report is published only when the complete test result
-  sets (identities and outcomes) of both runs match; differing results fail
-  without a report. This is a two-execution measurement, not single-command
-  single-execution parity; measurement origin is recorded in report provenance
-  (`line_backend = "otp_cover_separate_run"`).
+  sets (identities and outcomes) of both runs match and the canonical source
+  manifest is unchanged across both runs; differing results or a persistent
+  source modification fail without a report. This is a two-execution
+  measurement, not single-command single-execution parity; measurement origin
+  is recorded in report provenance (`line_backend = "otp_cover_separate_run"`).
+  Source manifest equality binds the two runs' source scope and does not claim
+  build freshness or reproducible builds.
 
   The caller VM is only a controller: it removes stale reports, runs the
   isolated reference and worker with staging directories, reads the exported

@@ -144,6 +144,17 @@ defmodule Hering.MixAdapter do
   end
 
   @doc """
+  Returns the canonical source manifest (`path`/`sha256` entries) for the
+  current Mix project's supported Elixir source scope.
+  """
+  @spec source_manifest() :: {:ok, [map()]} | {:error, term()}
+  def source_manifest do
+    with {:ok, sources} <- collect_sources(Mix.Project.config()) do
+      {:ok, Enum.map(sources, & &1.file_entry)}
+    end
+  end
+
+  @doc """
   Finalizes the runtime once, builds the canonical report, writes it to
   `<output>/hering.json` and restores the original module state by purging
   instrumented modules. Failed finalization raises and never writes a report.
