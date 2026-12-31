@@ -748,6 +748,7 @@ defmodule Hering.Execution.Worker do
 
   defp find_seed([]), do: nil
   defp find_seed(["--seed", value | _]), do: parse_seed(value)
+  defp find_seed(["--seed=" <> value | _]), do: parse_seed(value)
   defp find_seed(["-s", value | _]), do: parse_seed(value)
   defp find_seed([_ | rest]), do: find_seed(rest)
 

@@ -42,6 +42,10 @@ semantic tests and review. See the [compiler decision](docs/adr/0004-compiler-as
 
 ## Quick start
 
+Standalone `mix hering` currently requires Linux (the publication lock uses
+Linux abstract Unix domain sockets). macOS and Windows are not supported for
+standalone runs in v0.1.0.
+
 Add the Hex package to your existing `deps/0` in `mix.exs`:
 
 ```elixir
