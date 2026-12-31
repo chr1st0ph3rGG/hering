@@ -129,10 +129,16 @@ defmodule HeringWP29Fixtures.PipeArgMarker do
   end
 end
 
+defmodule HeringIssue51Fixtures.BooleanOps do
+  defmacro unquote(:and)(lhs, rhs) do
+    quote do: unquote(lhs) === true && unquote(rhs) === true
+  end
+end
+
 defmodule HeringWP27.ScopeOperatorRegressionTest do
   use ExUnit.Case, async: false
 
-  alias Hering.Session
+  alias Hering.{Instrumenter, Session}
 
   defp capture(fun) do
     {:ok, fun.()}
@@ -212,6 +218,39 @@ defmodule HeringWP27.ScopeOperatorRegressionTest do
   end
 
   defp completeness(report), do: report["completeness"]
+
+  defp column_of(source, line_number, snippet) do
+    line = source |> String.split("\n") |> Enum.at(line_number - 1)
+
+    case :binary.match(line, snippet) do
+      {index, _length} ->
+        index + 1
+
+      :nomatch ->
+        raise "expected #{inspect(snippet)} on line #{line_number}: #{inspect(line)}"
+    end
+  end
+
+  defp outcomes_on_line(report, kind, line) do
+    report["sites"]
+    |> Enum.filter(&(&1["kind"] == kind and &1["line"] == line))
+    |> Map.new(&{{&1["column"], &1["outcome"]}, &1["hits"]})
+  end
+
+  defp condition_zeroes(columns) do
+    Enum.reduce(columns, %{}, fn column, acc ->
+      acc
+      |> Map.put({column, "true"}, 0)
+      |> Map.put({column, "false"}, 0)
+    end)
+  end
+
+  defp unsupported_conditions(report) do
+    report["unsupported"]
+    |> Enum.filter(&(&1["kind"] == "condition" and &1["reason"] =~ "tail-position"))
+    |> Enum.map(&{&1["line"], &1["column"]})
+    |> Enum.sort()
+  end
 
   describe "branch-local lexical scope" do
     test "import inside an if arm does not leak to sibling or later Kernel.if" do
@@ -711,6 +750,526 @@ defmodule HeringWP27.ScopeOperatorRegressionTest do
 
       assert {:ok, _session} =
                Session.start_source(source, "test/fixtures/wp27_qualified_ops.ex", strict: true)
+    end
+  end
+
+  describe "Boolean condition classification (issue 51)" do
+    test "equivalent local and qualified Kernel Boolean conditions have the same inventory and hits" do
+      source = """
+      defmodule HeringIssue51.BooleanConditions do
+        def local_if(lhs, rhs) do
+          if lhs and rhs do
+            :yes
+          else
+            :no
+          end
+        end
+
+        def qualified_if(lhs, rhs) do
+          if Kernel.and(lhs, rhs) do
+            :yes
+          else
+            :no
+          end
+        end
+      end
+      """
+
+      local_line = line_of(source, "if lhs and rhs do")
+      qualified_line = line_of(source, "if Kernel.and(lhs, rhs) do")
+
+      cases = [
+        {
+          "local_if",
+          local_line,
+          column_of(source, local_line, "lhs"),
+          column_of(source, local_line, "rhs")
+        },
+        {
+          "qualified_if",
+          qualified_line,
+          column_of(source, qualified_line, "lhs"),
+          column_of(source, qualified_line, "rhs")
+        }
+      ]
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_boolean_conditions.ex")
+
+      for {_fun, line, lhs_col, rhs_col} <- cases do
+        assert outcomes_on_line(inventory, "condition", line) ==
+                 condition_zeroes([lhs_col, rhs_col])
+      end
+
+      for {fun, line, lhs_col, rhs_col} <- cases do
+        report =
+          assert_same(
+            source,
+            "test/fixtures/issue51_boolean_conditions.ex",
+            HeringIssue51.BooleanConditions,
+            fn mod ->
+              {
+                apply(mod, String.to_atom(fun), [true, false]),
+                apply(mod, String.to_atom(fun), [false, true]),
+                apply(mod, String.to_atom(fun), [true, true])
+              }
+            end
+          )
+
+        assert outcomes_on_line(report, "condition", line) == %{
+                 {lhs_col, "true"} => 2,
+                 {lhs_col, "false"} => 1,
+                 {rhs_col, "true"} => 1,
+                 {rhs_col, "false"} => 1
+               }
+
+        assert line_hits(report, "branch", line, "evaluated") == 2
+        assert line_hits(report, "branch", line, "skipped") == 1
+      end
+    end
+
+    test "nested local and qualified Kernel Boolean operands share exact condition sites and short circuit" do
+      source = """
+      defmodule HeringIssue51.NestedBooleanConditions do
+        def local_nested(lhs, rhs, third) do
+          _ = lhs and (rhs or third)
+          :ok
+        end
+
+        def qualified_nested(lhs, rhs, third) do
+          _ = lhs and Kernel.or(rhs, third)
+          :ok
+        end
+
+        def local_truthy(lhs, rhs, third) do
+          _ = lhs && Kernel.||(rhs, third)
+          :ok
+        end
+
+        def qualified_truthy(lhs, rhs, third) do
+          _ = lhs && (rhs || third)
+          :ok
+        end
+
+        def lazy_qualified(lhs) do
+          _ = lhs and Kernel.or(mark_rhs(), true)
+          :ok
+        end
+
+        defp mark_rhs do
+          Process.put(:hering_issue51_rhs, true)
+          false
+        end
+      end
+      """
+
+      cases = [
+        {"local_nested", line_of(source, "_ = lhs and (rhs or third)")},
+        {"qualified_nested", line_of(source, "_ = lhs and Kernel.or(rhs, third)")},
+        {"local_truthy", line_of(source, "_ = lhs && Kernel.||(rhs, third)")},
+        {"qualified_truthy", line_of(source, "_ = lhs && (rhs || third)")}
+      ]
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_nested_conditions.ex")
+
+      for {_fun, line} <- cases do
+        cols = [
+          column_of(source, line, "lhs"),
+          column_of(source, line, "rhs"),
+          column_of(source, line, "third")
+        ]
+
+        assert outcomes_on_line(inventory, "condition", line) == condition_zeroes(cols)
+      end
+
+      for {fun, line} <- cases do
+        lhs_col = column_of(source, line, "lhs")
+        rhs_col = column_of(source, line, "rhs")
+        third_col = column_of(source, line, "third")
+
+        report =
+          assert_same(
+            source,
+            "test/fixtures/issue51_nested_conditions.ex",
+            HeringIssue51.NestedBooleanConditions,
+            fn mod ->
+              {apply(mod, String.to_atom(fun), [true, false, true]), :done}
+            end
+          )
+
+        assert outcomes_on_line(report, "condition", line) == %{
+                 {lhs_col, "true"} => 1,
+                 {lhs_col, "false"} => 0,
+                 {rhs_col, "true"} => 0,
+                 {rhs_col, "false"} => 1,
+                 {third_col, "true"} => 1,
+                 {third_col, "false"} => 0
+               }
+      end
+
+      lazy_line = line_of(source, "_ = lhs and Kernel.or(mark_rhs(), true)")
+      lhs_col = column_of(source, lazy_line, "lhs")
+      rhs_call_col = column_of(source, lazy_line, "mark_rhs()")
+      true_col = column_of(source, lazy_line, "true")
+
+      Process.delete(:hering_issue51_rhs)
+
+      lazy_report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_nested_conditions.ex",
+          HeringIssue51.NestedBooleanConditions,
+          fn mod -> mod.lazy_qualified(false) end
+        )
+
+      assert Process.get(:hering_issue51_rhs) == nil
+
+      assert outcomes_on_line(lazy_report, "condition", lazy_line) == %{
+               {lhs_col, "true"} => 0,
+               {lhs_col, "false"} => 1,
+               {rhs_call_col, "true"} => 0,
+               {rhs_call_col, "false"} => 0,
+               {true_col, "true"} => 0,
+               {true_col, "false"} => 0
+             }
+    end
+
+    test "tail-position nested Boolean operand unsupported evidence matches local and qualified Kernel operators" do
+      source = """
+      defmodule HeringIssue51.TailBooleanOperands do
+        def local_tail(lhs, rhs, third) do
+          lhs and (rhs and third)
+        end
+
+        def qualified_tail(lhs, rhs, third) do
+          lhs and Kernel.and(rhs, third)
+        end
+      end
+      """
+
+      local_line = line_of(source, "lhs and (rhs and third)")
+      qualified_line = line_of(source, "lhs and Kernel.and(rhs, third)")
+
+      expected_unsupported =
+        [
+          {local_line, column_of(source, local_line, "third")},
+          {qualified_line, column_of(source, qualified_line, "third")}
+        ]
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_tail_conditions.ex")
+
+      assert Enum.sort(unsupported_conditions(inventory)) == Enum.sort(expected_unsupported)
+
+      for {fun, line} <- [{"local_tail", local_line}, {"qualified_tail", qualified_line}] do
+        lhs_col = column_of(source, line, "lhs")
+        rhs_col = column_of(source, line, "rhs")
+
+        report =
+          assert_same(
+            source,
+            "test/fixtures/issue51_tail_conditions.ex",
+            HeringIssue51.TailBooleanOperands,
+            fn mod ->
+              {
+                apply(mod, String.to_atom(fun), [true, true, false]),
+                apply(mod, String.to_atom(fun), [false, true, true])
+              }
+            end
+          )
+
+        assert unsupported_conditions(report) == Enum.sort(expected_unsupported)
+
+        assert outcomes_on_line(report, "condition", line) == %{
+                 {lhs_col, "true"} => 1,
+                 {lhs_col, "false"} => 1,
+                 {rhs_col, "true"} => 1,
+                 {rhs_col, "false"} => 0
+               }
+
+        assert report["completeness"]["condition"] == "incomplete"
+
+        assert {:error, {:unsupported, entries}} =
+                 Session.start_source(
+                   source,
+                   "test/fixtures/issue51_tail_conditions.ex",
+                   strict: true
+                 )
+
+        assert Enum.all?(
+                 entries,
+                 &(&1["kind"] == "condition" and &1["reason"] =~ "tail-position")
+               )
+      end
+    end
+
+    test "shadowed local function Boolean operator is classified as an ordinary call in if conditions" do
+      source = """
+      defmodule HeringIssue51.ShadowedFunctionCondition do
+        import Kernel, except: [and: 2]
+
+        def unquote(:and)(lhs, rhs) do
+          case {lhs, rhs} do
+            {true, true} -> true
+            _ -> false
+          end
+        end
+
+        def run(lhs, rhs) do
+          if lhs and rhs do
+            :yes
+          else
+            :no
+          end
+        end
+      end
+      """
+
+      condition_line = line_of(source, "if lhs and rhs do")
+      lhs_col = column_of(source, condition_line, "lhs")
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_shadowed_function.ex")
+
+      assert outcomes_on_line(inventory, "condition", condition_line) ==
+               condition_zeroes([lhs_col])
+
+      assert inventory["unsupported"] == []
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_shadowed_function.ex",
+          HeringIssue51.ShadowedFunctionCondition,
+          fn mod -> {mod.run(true, false), mod.run(true, true)} end
+        )
+
+      assert outcomes_on_line(report, "condition", condition_line) == %{
+               {lhs_col, "true"} => 1,
+               {lhs_col, "false"} => 1
+             }
+
+      assert line_hits(report, "branch", condition_line, "then") == 1
+      assert line_hits(report, "branch", condition_line, "else") == 1
+      assert completeness(report)["condition"] == "complete"
+
+      assert {:ok, session} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/issue51_shadowed_function.ex",
+                 strict: true
+               )
+
+      Session.stop(session)
+    end
+
+    test "shadowed imported macro Boolean operator keeps condition sites and fails closed" do
+      source = """
+      defmodule HeringIssue51.ShadowedMacroCondition do
+        import Kernel, except: [and: 2]
+        import HeringIssue51Fixtures.BooleanOps, only: [and: 2]
+
+        def run(lhs, rhs) do
+          if lhs and rhs do
+            :yes
+          else
+            :no
+          end
+        end
+      end
+      """
+
+      condition_line = line_of(source, "if lhs and rhs do")
+      lhs_col = column_of(source, condition_line, "lhs")
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_shadowed_macro.ex")
+
+      assert outcomes_on_line(inventory, "condition", condition_line) ==
+               condition_zeroes([lhs_col])
+
+      assert unsupported_lines(inventory, "branch", "macro expansion") == [condition_line]
+      assert completeness(inventory)["condition"] == "unknown"
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_shadowed_macro.ex",
+          HeringIssue51.ShadowedMacroCondition,
+          fn mod -> {mod.run(true, true), mod.run(true, false)} end
+        )
+
+      assert outcomes_on_line(report, "condition", condition_line) == %{
+               {lhs_col, "true"} => 1,
+               {lhs_col, "false"} => 1
+             }
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [condition_line]
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/issue51_shadowed_macro.ex",
+                 strict: true
+               )
+
+      assert Enum.map(entries, & &1["line"]) == [condition_line]
+    end
+
+    test "alias-shadowed Kernel remote Boolean macro is not classified as Kernel.and" do
+      source = """
+      defmodule HeringIssue51.AliasShadowedKernelCondition do
+        require HeringIssue51Fixtures.BooleanOps
+        alias HeringIssue51Fixtures.BooleanOps, as: Kernel
+
+        def run(lhs, rhs) do
+          if Kernel.and(lhs, rhs) do
+            :yes
+          else
+            :no
+          end
+        end
+      end
+      """
+
+      condition_line = line_of(source, "if Kernel.and(lhs, rhs) do")
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(
+                 source,
+                 "test/fixtures/issue51_alias_shadowed_kernel.ex"
+               )
+
+      sites = sites_on_line(inventory, "condition", condition_line)
+      assert length(sites) == 2
+      assert Enum.sort(Enum.map(sites, & &1["outcome"])) == ["false", "true"]
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_alias_shadowed_kernel.ex",
+          HeringIssue51.AliasShadowedKernelCondition,
+          fn mod -> {mod.run(true, true), mod.run(true, false)} end
+        )
+
+      hits = sites_on_line(report, "condition", condition_line)
+
+      assert Enum.sort(Enum.map(hits, &{&1["outcome"], &1["hits"]})) == [
+               {"false", 1},
+               {"true", 1}
+             ]
+
+      assert unsupported_lines(report, "branch", "macro expansion") == [condition_line]
+      assert completeness(report)["condition"] == "unknown"
+    end
+
+    test "tail-position shadowed operator is reported unavailable like an ordinary call" do
+      source = """
+      defmodule HeringIssue51.TailShadowedOperator do
+        import Kernel, except: [and: 2]
+
+        def unquote(:and)(lhs, rhs) do
+          case {lhs, rhs} do
+            {true, true} -> true
+            _ -> false
+          end
+        end
+
+        def run(lhs, rhs, third) do
+          Kernel.and(lhs, rhs and third)
+        end
+      end
+      """
+
+      expression_line = line_of(source, "Kernel.and(lhs, rhs and third)")
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(source, "test/fixtures/issue51_tail_shadowed.ex")
+
+      assert unsupported_conditions(inventory) ==
+               [{expression_line, column_of(source, expression_line, "rhs")}]
+
+      assert completeness(inventory)["condition"] == "incomplete"
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_tail_shadowed.ex",
+          HeringIssue51.TailShadowedOperator,
+          fn mod -> mod.run(true, false, true) end
+        )
+
+      assert unsupported_conditions(report) ==
+               [{expression_line, column_of(source, expression_line, "rhs")}]
+    end
+
+    test "opaque lexical context classifies local and qualified Boolean operands identically" do
+      source = """
+      defmodule HeringIssue51.OpaqueBooleanConditions do
+        require HeringWP29Fixtures.ScopeInjectionMacro
+
+        def unqualified(lhs, rhs) do
+          HeringWP29Fixtures.ScopeInjectionMacro.inject_scope()
+          cond do
+            lhs and rhs -> :yes
+            true -> :no
+          end
+        end
+
+        def qualified(lhs, rhs) do
+          HeringWP29Fixtures.ScopeInjectionMacro.inject_scope()
+          cond do
+            Kernel.and(lhs, rhs) -> :yes
+            true -> :no
+          end
+        end
+      end
+      """
+
+      unqualified_cond_line = line_of(source, "lhs and rhs -> :yes")
+      qualified_cond_line = line_of(source, "Kernel.and(lhs, rhs) -> :yes")
+
+      assert {:ok, inventory} =
+               Instrumenter.inventory(
+                 source,
+                 "test/fixtures/issue51_opaque_conditions.ex"
+               )
+
+      for line <- [unqualified_cond_line, qualified_cond_line] do
+        sites = sites_on_line(inventory, "condition", line)
+        assert length(sites) == 2
+        assert Enum.sort(Enum.map(sites, & &1["outcome"])) == ["false", "true"]
+      end
+
+      assert unsupported_lines(inventory, "condition", "opaque") ==
+               [unqualified_cond_line, qualified_cond_line]
+
+      assert completeness(inventory)["condition"] == "unknown"
+
+      report =
+        assert_same(
+          source,
+          "test/fixtures/issue51_opaque_conditions.ex",
+          HeringIssue51.OpaqueBooleanConditions,
+          fn mod -> {mod.unqualified(true, true), mod.qualified(true, true)} end
+        )
+
+      for line <- [unqualified_cond_line, qualified_cond_line] do
+        assert Enum.sort(Enum.map(sites_on_line(report, "condition", line), & &1["hits"])) == [
+                 0,
+                 1
+               ]
+      end
+
+      assert {:error, {:unsupported, entries}} =
+               Session.start_source(
+                 source,
+                 "test/fixtures/issue51_opaque_conditions.ex",
+                 strict: true
+               )
+
+      refute entries == []
     end
   end
 

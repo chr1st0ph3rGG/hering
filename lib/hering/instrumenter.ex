@@ -1384,14 +1384,28 @@ defmodule Hering.Instrumenter do
     end
   end
 
-  defp boolean_operator?({op, _meta, [_, _]}) when op in [:and, :or, :&&, :||], do: true
-  defp boolean_operator?(_other), do: false
+  @boolean_operators [:and, :or, :&&, :||]
+
+  defp kernel_boolean_operator?(context, {op, _meta, [_, _]})
+       when op in @boolean_operators do
+    Context.classify_unqualified(context, op, 2) == :kernel_macro
+  end
+
+  defp kernel_boolean_operator?(
+         context,
+         {{:., _dot_meta, [target, name]}, _meta, [_, _]}
+       )
+       when name in @boolean_operators do
+    Context.classify_remote(context, target, name, 2) == :kernel_macro
+  end
+
+  defp kernel_boolean_operator?(_context, _operand), do: false
 
   # Adds `true`/`false` condition sites for an evaluated atomic predicate.
-  # Returns nil when the operand is itself a Boolean operator: its own
-  # operands carry the condition sites instead.
+  # Returns nil when the operand is itself a context-resolved Kernel Boolean
+  # operator call: its own operands carry the condition sites instead.
   defp add_condition_sites(state, operand) do
-    if boolean_operator?(operand) do
+    if kernel_boolean_operator?(state.context, operand) do
       {nil, state}
     else
       {line, column} = statement_location!(operand)
@@ -1412,7 +1426,7 @@ defmodule Hering.Instrumenter do
   end
 
   defp add_tail_condition_unavailable(state, operand) do
-    if boolean_operator?(operand) do
+    if kernel_boolean_operator?(state.context, operand) do
       state
     else
       {line, column} = statement_location!(operand)
