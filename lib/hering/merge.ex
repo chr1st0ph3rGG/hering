@@ -41,8 +41,13 @@ defmodule Hering.Merge do
 
             report =
               case provenance do
-                nil -> report
-                prov -> Report.put_provenance(report, prov["scope"])
+                nil ->
+                  report
+
+                prov ->
+                  Report.put_provenance(report, prov["scope"],
+                    instrumentation: prov["instrumentation"]
+                  )
               end
 
             report =

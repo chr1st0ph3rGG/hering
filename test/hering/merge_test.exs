@@ -335,6 +335,32 @@ defmodule Hering.MergeTest do
     assert {:error, {:provenance_mismatch, "provenance"}} = Merge.merge([shard1, no_provenance])
   end
 
+  test "merge preserves separate-reference instrumentation identity and snapshot" do
+    scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
+    instrumentation = Report.instrumentation_identity(:separate_cover_reference)
+
+    shard1 =
+      report(base_sites(1, 0, 1))
+      |> Report.put_provenance(scope, instrumentation: instrumentation)
+
+    shard2 =
+      report(base_sites(0, 2, 2))
+      |> Report.put_provenance(scope, instrumentation: instrumentation)
+
+    assert shard1["provenance"] == shard2["provenance"]
+
+    assert {:ok, merged} = Merge.merge([shard1, shard2])
+
+    assert merged["provenance"] == shard1["provenance"]
+    assert merged["provenance"]["instrumentation"] == instrumentation
+    assert Report.snapshot_identity(merged) == Report.snapshot_identity(shard1)
+
+    hits = Map.new(merged["sites"], &{&1["id"], &1["hits"]})
+    assert hits["branch:then"] == 1
+    assert hits["branch:else"] == 2
+    assert hits["function:2:3"] == 3
+  end
+
   describe "build metadata merge" do
     test "identical build metadata is preserved independently of shard order" do
       scope = %{"mode" => "files", "files" => ["lib/demo.ex"]}
