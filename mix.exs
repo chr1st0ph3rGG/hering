@@ -40,7 +40,8 @@ defmodule Hering.MixProject do
       "docs/ex_doc.exs"
     ]
 
-    {_, status} = System.cmd(executable, args, into: IO.stream(:stdio, :line), stderr_to_stdout: true)
+    {_, status} =
+      System.cmd(executable, args, into: IO.stream(:stdio, :line), stderr_to_stdout: true)
 
     if status != 0, do: Mix.raise("ExDoc failed with exit status #{status}")
   end
