@@ -15,6 +15,19 @@ When it succeeds, the Coverage Pages workflow publishes the report site.
 An eligible PR gets one bot comment with direct links for both tested
 runtime pairs, updated on future successful runs.
 
+## Shields.io badges
+
+The main self-coverage badges in README use Shields.io endpoint URLs pointing
+to the latest successful Elixir 1.20 / OTP 28 report. Other runtime and PR
+reports expose the same five independent JSON endpoints under `badges/`.
+Every payload contains only the metric label, display message, colour and
+Shields schema version. Unknown evidence displays `unknown`, incomplete
+evidence is explicitly marked `incomplete`, and an empty complete inventory
+is `n/a`. Percentages are truncated at one decimal to avoid rounding up to
+100%. Blue is informational, not a threshold or gate-pass claim. Clicking a
+README badge opens its HTML report. Shields and GitHub cache badge images;
+updates may not be immediate, and the badges need the first Pages deployment.
+
 ## Security and visibility
 
 The Pages site is public. Hering HTML includes source text and JavaScript.
@@ -25,7 +38,8 @@ when rerun by the owner. Failed/incomplete CI never replaces a good preview.
 
 The privileged workflow runs from the default branch. It never checks out
 the candidate PR, runs its code, evaluates its HTML, or reads its secrets.
-It downloads the two exact artifacts and copies only their report HTML to
+It downloads the two exact artifacts and copies their report HTML and minimal
+badge metadata (never the raw coverage JSON or release trace) to
 an independent `coverage-pages` Git branch used as static storage. Deployment
 uses the official GitHub Pages actions; the PR comment is written only after
 a successful deployment.
