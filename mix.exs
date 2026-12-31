@@ -9,9 +9,7 @@ defmodule Hering.MixProject do
       start_permanent: Mix.env() == :prod,
       description: "Coverage with less red herrings. Best-effort coverage for Elixir",
       package: package(),
-      name: "Hering",
-      source_url: "https://github.com/chr1st0ph3rGG/hering",
-      docs: docs(),
+      aliases: [docs: ["compile", &build_docs/1]],
       deps: deps()
     ]
   end
@@ -29,14 +27,25 @@ defmodule Hering.MixProject do
     ]
   end
 
-  defp docs do
-    [
-      main: "readme",
-      extras: ["README.md", "docs/SUPPORT.md", "docs/AGENT_INTEGRATION.md"]
+  defp build_docs(_args) do
+    executable =
+      System.find_executable("ex_doc") ||
+        Mix.raise("Install ExDoc with mix escript.install hex ex_doc 0.40.5")
+
+    args = [
+      "Hering",
+      Mix.Project.config()[:version],
+      Mix.Project.compile_path(),
+      "--config",
+      "docs/ex_doc.exs"
     ]
+
+    {_, status} = System.cmd(executable, args, into: IO.stream(:stdio, :line), stderr_to_stdout: true)
+
+    if status != 0, do: Mix.raise("ExDoc failed with exit status #{status}")
   end
 
   defp deps do
-    [{:ex_doc, "0.40.5", only: :dev, runtime: false}]
+    []
   end
 end
