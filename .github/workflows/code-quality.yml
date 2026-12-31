@@ -1,0 +1,51 @@
+name: Code quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  credo:
+    name: Credo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
+      - name: Install standalone Credo
+        run: |
+          mix local.hex --force
+          mix escript.install hex credo 1.7.19 --force
+      - name: Analyze production Elixir code
+        run: |
+          "$HOME/.mix/escripts/credo" suggest --strict --files-included 'lib/**/*.ex' --files-included 'mix.exs'
+
+  sobelow:
+    name: Sobelow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
+      - name: Install standalone Sobelow
+        run: |
+          mix local.hex --force
+          mix escript.install hex sobelow 0.20.0 --force
+      - name: Scan Elixir library and Mix tasks
+        run: |
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --summary --format github --exit low
