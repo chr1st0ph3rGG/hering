@@ -4,19 +4,23 @@ defmodule Hering.Execution.Worker do
 
   The Mix task acts as a controller in the caller VM: it prepares a staging
   directory under `cover/`, removes any previous report so stale output cannot
-  be mistaken for fresh evidence, and starts one disposable BEAM process
-  (`elixir -S mix hering ...`) with explicit `MIX_ENV=test` and worker
-  environment markers. The worker owns instrumentation state and runs the test
-  suite; the controller only receives the exit status and staged artifacts.
+  be mistaken for fresh evidence, runs two separate disposable BEAM processes
+  with explicit `MIX_ENV=test` and identical test selection/seed/formatters,
+  and promotes a combined report only when their test result sets match:
 
-  Output publication is atomic: the worker builds and validates the canonical
-  report in the staging directory, writes a status file containing the unique
-  run id, and the controller promotes the report with a single `File.rename/2`
-  to `cover/hering.json` only after normal worker completion and independent
-  report validation. Timeouts, worker crashes, instrumentation/compilation
-  failures or interrupted runs leave no newly published report (and never a
-  stale previous report); failing test suites still publish the report and
-  preserve the worker's nonzero exit status.
+    * an unmodified Mix `test --cover` reference run whose exported OTP
+      `:cover` line counters supply the line metric directly;
+    * a Hering-instrumented worker run whose runtime supplies statement,
+      function, branch and condition sites and hits unchanged.
+
+  The worker owns Hering instrumentation state and the controller reads the
+  reference `:cover` data; the combined staged report is published atomically
+  with `File.rename/2` to `cover/hering.json` only after normal worker
+  completion and independent report validation. Timeouts, worker crashes,
+  instrumentation/compilation failures, missing reference data, differing
+  test results or interrupted runs leave no newly published report (and never
+  a stale previous report); identical failing test suites still publish the
+  report and preserve the worker's nonzero exit status.
 
   A bounded timeout can be configured with `HERING_WORKER_TIMEOUT_MS`
   (default: `#{900_000}` ms). The worker path refuses to recurse into another
