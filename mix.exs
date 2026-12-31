@@ -11,7 +11,7 @@ defmodule Hering.MixProject do
       package: package(),
       name: "Hering",
       source_url: "https://github.com/chr1st0ph3rGG/hering",
-      docs: [main: "readme", extras: ["README.md", "docs/SUPPORT.md", "docs/AGENT_INTEGRATION.md"]],
+      docs: docs(),
       deps: deps()
     ]
   end
@@ -26,6 +26,13 @@ defmodule Hering.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => "https://github.com/chr1st0ph3rGG/hering"}
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md", "docs/SUPPORT.md", "docs/AGENT_INTEGRATION.md"]
     ]
   end
 
