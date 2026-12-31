@@ -277,7 +277,7 @@ defmodule Hering.Execution.Worker do
 
         finish_result =
           try do
-            {line_sites, instrumentation} = reference_line_data(stage_dir)
+            {line_sites, instrumentation} = reference_line_data(stage_dir, state.files)
 
             Hering.MixAdapter.finish_project(state,
               output: stage_dir,
@@ -578,11 +578,18 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp reference_line_data(stage_dir) do
+  defp reference_line_data(stage_dir, files) do
     line_sites = read_json_file(Path.join(stage_dir, "line_sites.json"))
 
     if is_list(line_sites) do
-      {line_sites, Hering.Report.instrumentation_identity(:separate_cover_reference)}
+      # The canonical report source manifest is the project's Elixir source
+      # scope. A baseline Mix :cover run may also instrument Erlang modules in
+      # `src/`; those are outside Hering's declared report scope and are not
+      # silently added to the manifest. Line sites for every report file are
+      # the original :cover counters unchanged.
+      allowed = MapSet.new(Enum.map(files, & &1["path"]))
+      scoped_sites = Enum.filter(line_sites, &MapSet.member?(allowed, &1["file"]))
+      {scoped_sites, Hering.Report.instrumentation_identity(:separate_cover_reference)}
     else
       Mix.raise("Hering reference line data is unavailable; no report published")
     end

@@ -478,7 +478,9 @@ A combined report is published only if the baseline and worker test result sets
 (test identities and outcomes) are identical; differing results fail the run
 with no report. Exported coverdata is analyzed through OTP `:cover` line
 counts and mapped to project-relative files; mapping errors or malformed cover
-data fail closed. Provenance records `line_backend = "otp_cover_separate_run"`
+data fail closed. Line sites are scoped to the report's Elixir source manifest;
+`:cover`-measured Erlang (`src/*.erl`) or external modules outside that
+manifest are not added to the canonical report. Provenance records `line_backend = "otp_cover_separate_run"`
 and `line_origin = "isolated_mix_test_cover_reference"`. The in-process
 `Hering.MixAdapter`/fixture session keep legacy statement-derived line
 semantics and the original identity; they are not claimed to have separate-run
