@@ -241,8 +241,8 @@ worker overhead, from commit `05699df`, not the current revision.
 
 [Support](docs/SUPPORT.md) · [Agent integration](docs/AGENT_INTEGRATION.md) ·
 [Specification](docs/SPEC.md) · [Architecture](docs/adr/0001-instrumentation.md) ·
-[Contributing](AGENTS.md) · [Work packages](harness/work-packages.json) ·
-[Best-effort hardening backlog](docs/superpowers/plans/2026-12-30-hering-best-effort-hardening.md)
+[Contributing](AGENTS.md) · [Issues](https://github.com/chr1st0ph3rGG/hering/issues) ·
+[Historical development plans](docs/superpowers/plans/README.md)
 
 The name is a nod to [Istanbul](https://istanbul.js.org/), Denmark's textile
 city Herning (misread as Hering), and the red herring of mistaking line
