@@ -22,12 +22,14 @@ numbered development work packages and dated plans are
 - Do not instrument guards with ordinary function calls, evaluate user
   expressions twice, change short-circuit behavior, leak instrumentation
   into production builds or suppress user exceptions.
-- Preserve the approved backend decisions and runtime dependency policy.
-  No in-place rewriting of project source files or network service required
+- Preserve the approved backend decisions and runtime dependency policy: no
+  production dependency on :cover; the separate reference run approved in
+  ADR 0006 is unchanged. No in-place rewriting of project source files or
+  network service required
   to measure coverage.
 - PR handoff: linked issue, commit SHA, changed behavior, exact verification
   commands and exit codes, relevant fixture evidence, known limitations and
-  unresolved failures. Evidence may be recorded under .hering/evidence/
+  unresolved failures. Record evidence under .hering/evidence/
   (ignored). Do not fabricate results.
 - If a public API, acceptance criterion or runtime compatibility issue is
   ambiguous, document it and ask the owner before changing the contract.
