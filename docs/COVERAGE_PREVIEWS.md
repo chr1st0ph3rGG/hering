@@ -21,11 +21,15 @@ The main self-coverage badges in README use Shields.io endpoint URLs pointing
 to the latest successful Elixir 1.20 / OTP 28 report. Other runtime and PR
 reports expose the same five independent JSON endpoints under `badges/`.
 Every payload contains only the metric label, display message, colour and
-Shields schema version. Unknown evidence displays `unknown`, incomplete
-evidence is explicitly marked `incomplete`, and an empty complete inventory
-is `n/a`. Percentages are truncated at one decimal to avoid rounding up to
-100%. Blue is informational, not a threshold or gate-pass claim. Clicking a
-README badge opens its HTML report. Shields and GitHub cache badge images;
+Shields schema version. Badges show the observed percentage of supported
+sites, not a complete coverage claim: blue denotes complete evidence, orange
+incomplete evidence and light grey unknown evidence or an empty complete
+inventory. An empty inventory is `n/a`. When all supported sites are covered
+but evidence is incomplete or unknown, the badge shows the evidence status
+instead of an apparent 100%. Percentages are truncated at one decimal to avoid
+rounding up to 100%. Blue is informational, not a threshold or gate-pass claim.
+Clicking a README badge opens its HTML report with explicit evidence status.
+Shields and GitHub cache badge images;
 updates may not be immediate, and the badges need the first Pages deployment.
 
 ## Security and visibility

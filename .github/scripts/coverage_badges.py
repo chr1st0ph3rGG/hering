@@ -25,17 +25,28 @@ def endpoint(metric, summary, completeness):
     else:
         percent = "n/a"
 
+    # Show the observed ratio for supported sites, never an apparent 100%
+    # when evidence is incomplete or unknown.
+    message = percent
+    if completeness != "complete" and total and covered == total:
+        message = completeness
+
     if completeness == "unknown":
-        message, color = "unknown", "lightgrey"
+        color = "lightgrey"
     elif completeness == "incomplete":
-        message, color = f"{percent} · incomplete", "orange"
+        color = "orange"
     elif not total:
-        message, color = "n/a", "lightgrey"
+        color = "lightgrey"
     else:
         # Informational colour: complete evidence is not a coverage gate pass.
-        message, color = percent, "blue"
+        color = "blue"
 
-    return {"schemaVersion": 1, "label": metric, "message": message, "color": color}
+    return {
+        "schemaVersion": 1,
+        "label": metric.capitalize(),
+        "message": message,
+        "color": color,
+    }
 
 
 def export(report_path, output_dir):

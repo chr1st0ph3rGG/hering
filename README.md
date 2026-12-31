@@ -6,13 +6,17 @@
 <p align="center"><strong>Coverage with less red herrings.</strong></p>
 <p align="center">Independent source-level coverage for Elixir, built for humans and autonomous coding agents.</p>
 
-[![CI](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fline.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
-[![Statement coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fstatement.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
-[![Function coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Ffunction.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
-[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fbranch.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
-[![Condition coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fcondition.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
+<p align="center">
+  <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/ci.yml?branch=main&amp;label=CI&amp;logo=github&amp;style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?label=License&amp;style=flat-square" /></a>
+</p>
+<p align="center">
+  <a href="https://chr1st0ph3rgg.github.io/hering/main/1.20-28/"><img alt="Line coverage of supported sites; open report for evidence status" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fline.json&amp;style=flat-square&amp;label=Line" /></a>
+  <a href="https://chr1st0ph3rgg.github.io/hering/main/1.20-28/"><img alt="Statement coverage of supported sites; open report for evidence status" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fstatement.json&amp;style=flat-square&amp;label=Statement" /></a>
+  <a href="https://chr1st0ph3rgg.github.io/hering/main/1.20-28/"><img alt="Function coverage of supported sites; open report for evidence status" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Ffunction.json&amp;style=flat-square&amp;label=Function" /></a>
+  <a href="https://chr1st0ph3rgg.github.io/hering/main/1.20-28/"><img alt="Branch coverage of supported sites; open report for evidence status" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fbranch.json&amp;style=flat-square&amp;label=Branch" /></a>
+  <a href="https://chr1st0ph3rgg.github.io/hering/main/1.20-28/"><img alt="Condition coverage of supported sites; open report for evidence status" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fcondition.json&amp;style=flat-square&amp;label=Condition" /></a>
+</p>
 
 Best-effort source-level coverage for Elixir: line, statement, function-clause,
 branch and condition coverage, with observed hit counts for instrumented sites
