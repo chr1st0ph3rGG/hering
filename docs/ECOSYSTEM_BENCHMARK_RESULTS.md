@@ -182,6 +182,30 @@ parity claim:
 | plug | 2 | 1002 | fail | 1960/2274 | 1898/2137 | 137 | 0 | 0 | 4 |
 
 
+### Measured wall-clock (same WP40.4 runs)
+
+Median wall-clock seconds (min–max) over the three repetitions, derived from
+the same `summary.json` runs. Hering mode now includes both isolated test
+executions (the unmodified `:cover` reference and the instrumented worker) in
+addition to compilation/warmup:
+
+| Runtime | Target | baseline | native | hering |
+| --- | --- | ---: | ---: | ---: |
+| 1.20.5 / OTP 28.5 | decimal | 3.06 (3.01–3.36) | 3.56 (3.31–3.61) | 15.88 (15.04–16.39) |
+| 1.20.5 / OTP 28.5 | jason | 0.90 (0.90–0.95) | 2.26 (2.05–2.31) | 5.81 (5.41–6.01) |
+| 1.20.5 / OTP 28.5 | nimble_parsec | 1.85 (1.85–2.01) | 2.06 (1.90–2.06) | 4.66 (4.51–4.76) |
+| 1.20.5 / OTP 28.5 | plug | 2.71 (2.66–2.81) | 4.01 (3.91–4.21) | n/a (see below) |
+| 1.18.4 / OTP 27.3.4 | decimal | 3.21 (2.61–3.26) | 3.46 (3.36–3.61) | 16.48 (16.34–16.68) |
+| 1.18.4 / OTP 27.3.4 | jason | 0.85 (0.85–0.90) | 2.26 (2.21–2.41) | 5.81 (5.81–6.27) |
+| 1.18.4 / OTP 27.3.4 | nimble_parsec | 2.06 (1.81–2.06) | 2.00 (1.96–2.21) | 4.76 (4.66–5.11) |
+| 1.18.4 / OTP 27.3.4 | plug | 2.86 (2.56–2.86) | 4.11 (3.71–4.21) | 14.63 (14.33–14.78) |
+
+Plug Hering on 1.20.5 is excluded from the median: repetition 0 was
+inconclusive and repetitions 1–2 failed full line parity (all three were
+classified flaky); the recorded wall times were 14.88, 15.79 and 15.08
+seconds. These are a single local-container measurement pass, not a
+multi-run stability claim.
+
 ### Outcome and unresolved evidence
 
 - **Decimal, Jason, NimbleParsec: all 18 native/Hering pairs pass** across both

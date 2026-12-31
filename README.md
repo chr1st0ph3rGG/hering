@@ -22,8 +22,9 @@ Best-effort source-level coverage for Elixir: line, statement, function-clause,
 branch and condition coverage, with observed hit counts for instrumented sites
 and JSON evidence for CI and coding agents.
 
-**Experimental.** Tested on Linux with Elixir 1.18.4/OTP 27.3.4 and
-1.20.5/OTP 28.5. Not published as a stable release.
+**Public preview (v0.1.0).** Tested on Linux with Elixir 1.18.4/OTP 27.3.4 and
+1.20.5/OTP 28.5. Experimental: APIs, report schema and measured sites may
+change. Not a stable release.
 
 **Best effort, not a coverage guarantee.** Elixir does not expose a public
 compiler transformation hook that preserves both complete source-level identity
@@ -38,14 +39,10 @@ semantic tests and review. See the [compiler decision](docs/adr/0004-compiler-as
 
 ## Quick start
 
-Add to your existing `deps/0` in `mix.exs`:
+Add the Hex package to your existing `deps/0` in `mix.exs`:
 
 ```elixir
-{:hering,
- git: "https://github.com/chr1st0ph3rGG/hering.git",
- ref: "65fc7368e837e70720df4fdc5fcd9e0fb8baf5e0",
- only: :test,
- runtime: false}
+{:hering, "~> 0.1.0", only: :test, runtime: false}
 ```
 
 ```sh
@@ -74,6 +71,28 @@ MIX_ENV=test mix hering.html
 Open `cover/hering.html` in a browser. It includes the source text; verify its
 scope before sharing. All five metrics, site outcomes, unsupported/excluded
 locations, source search and filters are available without rerunning tests.
+
+## Line coverage and separate reference runs
+
+Standalone `mix hering` measures line coverage in a separate isolated run of
+the project's unmodified built-in Mix `mix test --cover` (OTP `:cover`). A
+second isolated BEAM runs the Hering-instrumented worker for statement,
+function, branch and condition sites. Both runs use the same test selection,
+ExUnit options and explicit seed; a report is published only when their full
+test result sets and source manifest match, otherwise the run fails with no
+report. Runtime cost therefore includes two isolated test executions.
+
+Line sites are read from the reference run's exported `:cover` data and scoped
+to the report's Elixir source manifest. Erlang (`src/*.erl`) and other external
+modules measured by `:cover` outside that manifest are not added to the
+canonical report. Line coverage never derives the other four metrics or vice
+versa.
+
+The in-process `mix test --cover` adapter (`Hering.MixAdapter`) and fixture
+`Hering.Session` APIs use a legacy compatibility path: line sites there remain
+statement-derived, they are not VM-isolated, and their distinct provenance
+identity cannot be merged with standalone reports. See
+[Support](docs/SUPPORT.md) and [the separate-reference section](docs/SPEC.md).
 
 ## What does Hering find?
 
@@ -142,8 +161,10 @@ jq '.unsupported[] | {file,line,column,kind,reason}' cover/hering.json
 | Umbrella projects | Yes | Yes | No |
 | MC/DC / path coverage | No | No | No |
 
-¹ Supported constructs only. Hering line counts derive from statement sites
-and may differ from OTP line counts. Function coverage counts individual clauses.
+¹ Supported constructs only. The standalone `mix hering` line metric comes
+from the separate unmodified `mix test --cover` reference run and is limited to
+the Elixir source manifest; the in-process adapter and fixture session still
+use statement-derived line sites. Function coverage counts individual clauses.
 ² OTP `:cover` provides function/clause call counts through its API; Mix's
 default report is line-based.
 
@@ -173,14 +194,40 @@ Other limitations:
 - No umbrellas, custom compiler lists or custom parser options in standalone mode.
 - No compile-time decision coverage or compound default argument coverage.
 - No Erlang/Gleam instrumenter, mutation testing or automatic test generation.
-- Join measured tasks before finalization; known live writers make evidence incomplete.
-- Avoid simultaneous runs in the same checkout (busy exit 75); stale-lock recovery
-  has a pending concurrency regression investigation (WP31). Default worker
-  timeout is 15 minutes; override with `HERING_WORKER_TIMEOUT_MS` (milliseconds).
-- Failing tests can still publish a report; worker/compile failure or timeout does not.
-- Diff mapping lacks full source spans and may miss a decision depending on hunk context (WP32).
-- Source freshness does not establish full build freshness: tool/runtime,
-  dependencies and compile-time inputs are not all bound into the snapshot (WP33).
+- Standalone `mix hering` runs the test suite twice (reference and worker), and
+  its line metric is limited to Elixir source files in the report manifest;
+  `src/*.erl` and external modules measured by `:cover` are outside the report.
+- Exact line call counts are not guaranteed to match between the two separate
+  test executions when the suite itself is nondeterministic; line inventory and
+  covered/uncovered status still must agree. Differing test result sets,
+  source-manifest changes or abnormal worker exits fail the run with no report.
+- Join measured tasks before finalization; known live writers make the Hering
+  statement/function/branch/condition evidence incomplete (the already finalized
+  separate reference line metric is not downgraded).
+- Avoid simultaneous runs in the same checkout (busy exit 75). Publication
+  ownership uses a Linux abstract-socket lock released when the owner process
+  dies; stale crash metadata is recovered on the next run, and concurrent runs
+  are rejected rather than coordinated across hosts or shared filesystems.
+  Default worker timeout is 15 minutes; override with
+  `HERING_WORKER_TIMEOUT_MS` (milliseconds).
+- Failing tests can still publish a report when both isolated runs completed
+  with equal test results; worker/compile failure, timeout, abnormal exit or a
+  changed source manifest publishes no report.
+- Changed-line evaluation verifies source and diff payloads and fails closed on
+  ambiguous or unclassified executable changes; exact end spans for every
+  construct are not promised.
+- Source freshness binds a report to source bytes, not a full build identity.
+  Optional `"build"` metadata and `--require-build-freshness` cover a bounded
+  fingerprint (runtime, tool/dependency and allowlisted compile config); env
+  vars, toolchain and other external compile-time inputs remain untracked.
+
+Line-parity evidence (WP40.4, commit `31eabae`) passed all 18 repetition pairs
+for Decimal, Jason and NimbleParsec. Plug does not pass: 137
+`src/plug_multipart.erl` lines are outside the Elixir manifest, 0–4 Elixir lines
+per valid repetition differ only in exact call counts between the separate
+nondeterministic runs (covered/uncovered still agrees), and one Elixir 1.20.5
+repetition was inconclusive after an upstream flaky test produced differing
+results and no report. No complete cross-project line parity is claimed.
 
 Full details: [Support matrix](docs/SUPPORT.md) and
 [compiler decision](docs/adr/0004-compiler-assisted-instrumentation.md).
@@ -210,10 +257,10 @@ are separate from untested sites; more tests cannot fix missing instrumentation.
 
 | Interface | Purpose |
 | --- | --- |
-| `mix test --cover` with `test_coverage: [tool: Hering.MixAdapter]` | In-process alternative (not isolated) |
+| `mix test --cover` with `test_coverage: [tool: Hering.MixAdapter]` | In-process legacy alternative (not isolated; statement-derived line sites) |
 | `Hering.Diagnostics.uncovered(report)` | Zero-hit sites with positions and outcomes |
 | `Hering.Gate.evaluate(report, policy)` | Custom policy, including selected metrics |
-| `Hering.Diff.evaluate(report, diff, source_root: root)` | 100% changed-site gate; incomplete evidence fails, multiline mapping is heuristic |
+| `Hering.Diff.evaluate(report, diff, source_root: root)` | 100% changed-site gate; incomplete evidence and ambiguous executable changes fail closed |
 | `Hering.Merge.merge(reports)` | Sum compatible shard hit counts, not percentages |
 | `Hering.Export.Html.render(report, root)` | Standalone HTML with verified original sources |
 | `Hering.Export.Lcov.render(report)` | LCOV export |
@@ -232,18 +279,26 @@ the canonical JSON for strict gates. See [API and CI examples](docs/AGENT_INTEGR
 
 ## Measured performance
 
-Historical benchmark, Elixir 1.20.5 / OTP 28.5, median wall-clock seconds:
+Core ecosystem benchmark, median wall-clock seconds from the WP40.4
+measurement run at commit `31eabae` (3 repetitions per target and mode):
 
-| Project | Normal tests | Mix coverage | Hering | Hering / normal |
-| --- | ---: | ---: | ---: | ---: |
-| Decimal | 3.11 | 3.46 | 13.53 | 4.35x |
-| Jason | 1.00 | 2.36 | 3.66 | 3.65x |
-| NimbleParsec | 2.06 | 1.96 | 2.61 | 1.27x |
-| Plug | 2.86 | 4.16 | 11.48 | 4.02x |
+| Runtime | Project | Normal tests | Mix coverage | Hering | Hering / normal |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1.20.5 / OTP 28.5 | Decimal | 3.06 | 3.56 | 15.88 | 5.20x |
+| 1.20.5 / OTP 28.5 | Jason | 0.90 | 2.26 | 5.81 | 6.44x |
+| 1.20.5 / OTP 28.5 | NimbleParsec | 1.85 | 2.06 | 4.66 | 2.51x |
+| 1.20.5 / OTP 28.5 | Plug | 2.71 | 4.01 | n/a¹ | — |
+| 1.18.4 / OTP 27.3.4 | Decimal | 3.21 | 3.46 | 16.48 | 5.14x |
+| 1.18.4 / OTP 27.3.4 | Jason | 0.85 | 2.26 | 5.81 | 6.82x |
+| 1.18.4 / OTP 27.3.4 | NimbleParsec | 2.06 | 2.00 | 4.76 | 2.32x |
+| 1.18.4 / OTP 27.3.4 | Plug | 2.86 | 4.11 | 14.63 | 5.12x |
 
-All four had equal test outcomes across modes on both tested runtime pairs,
-but none had complete coverage evidence. Timings include compilation and
-worker overhead, from commit `05699df`, not the current revision.
+Hering wall time includes compilation/warmup plus both isolated test executions
+(the separate `:cover` reference and the instrumented worker). Timings come
+from one local container host and one 3-repetition pass, not a multi-run
+stability claim. Valid pairs had equal test outcomes; none of the targets had
+complete coverage evidence. ¹ Plug on 1.20.5 was inconclusive or failed full
+line parity in all three repetitions, so no valid Hering median is reported.
 [Full benchmark results](docs/ECOSYSTEM_BENCHMARK_RESULTS.md).
 
 ## Documentation
