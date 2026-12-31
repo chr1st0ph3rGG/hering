@@ -548,6 +548,26 @@ defmodule Hering.GateTest do
       assert output =~ "could not read report"
     end
 
+    test "gate rejects identical report and result paths without deleting the input" do
+      assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "short_eval")
+      report_path = tmp_path("same_report_and_result.json")
+      :ok = Report.write(report, report_path)
+      original = File.read!(report_path)
+
+      {output, status} =
+        mix_gate([
+          "--report",
+          report_path,
+          "--json",
+          report_path,
+          "--snapshot",
+          Report.snapshot_identity(report)
+        ])
+
+      assert status == 1, output
+      assert File.read(report_path) == {:ok, original}
+    end
+
     test "malformed reports exit 1 without PASSED output or stale JSON result" do
       assert {:ok, report} = Session.run_fixture("harness/fixtures/decisions.ex", "short_eval")
 

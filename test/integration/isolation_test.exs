@@ -341,6 +341,35 @@ defmodule Hering.IsolationTest do
     end
   end
 
+  test "standalone CLI preserves the explicit equals-form ExUnit seed in both runs" do
+    dir =
+      new_project("explicit_seed", [
+        {"lib/seed.ex",
+         "defmodule HeringIsoExplicitSeed.Seed do\n  def value, do: :ok\nend\n"},
+        {"test/seed_test.exs",
+         """
+         defmodule HeringIsoExplicitSeed.SeedTest do
+           use ExUnit.Case, async: false
+
+           test "uses the requested seed" do
+             assert ExUnit.configuration()[:seed] == 123
+             assert HeringIsoExplicitSeed.Seed.value() == :ok
+           end
+         end
+         """}
+      ])
+
+    {output, status} =
+      System.cmd("mix", ["hering", "--seed=123"],
+        cd: dir,
+        env: [{"MIX_ENV", "test"}],
+        stderr_to_stdout: true
+      )
+
+    assert status == 0, output
+    assert read_report!(dir)["schema_version"] == 1
+  end
+
   test "failed and throwing tests publish a fresh report atomically over stale output" do
     dir =
       new_project("failing", [
