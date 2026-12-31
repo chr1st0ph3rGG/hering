@@ -4,19 +4,23 @@ defmodule Hering.Execution.Worker do
 
   The Mix task acts as a controller in the caller VM: it prepares a staging
   directory under `cover/`, removes any previous report so stale output cannot
-  be mistaken for fresh evidence, and starts one disposable BEAM process
-  (`elixir -S mix hering ...`) with explicit `MIX_ENV=test` and worker
-  environment markers. The worker owns instrumentation state and runs the test
-  suite; the controller only receives the exit status and staged artifacts.
+  be mistaken for fresh evidence, runs two separate disposable BEAM processes
+  with explicit `MIX_ENV=test` and identical test selection/seed/formatters,
+  and promotes a combined report only when their test result sets match:
 
-  Output publication is atomic: the worker builds and validates the canonical
-  report in the staging directory, writes a status file containing the unique
-  run id, and the controller promotes the report with a single `File.rename/2`
-  to `cover/hering.json` only after normal worker completion and independent
-  report validation. Timeouts, worker crashes, instrumentation/compilation
-  failures or interrupted runs leave no newly published report (and never a
-  stale previous report); failing test suites still publish the report and
-  preserve the worker's nonzero exit status.
+    * an unmodified Mix `test --cover` reference run whose exported OTP
+      `:cover` line counters supply the line metric directly;
+    * a Hering-instrumented worker run whose runtime supplies statement,
+      function, branch and condition sites and hits unchanged.
+
+  The worker owns Hering instrumentation state and the controller reads the
+  reference `:cover` data; the combined staged report is published atomically
+  with `File.rename/2` to `cover/hering.json` only after normal worker
+  completion and independent report validation. Timeouts, worker crashes,
+  instrumentation/compilation failures, missing reference data, differing
+  test results or interrupted runs leave no newly published report (and never
+  a stale previous report); identical failing test suites still publish the
+  report and preserve the worker's nonzero exit status.
 
   A bounded timeout can be configured with `HERING_WORKER_TIMEOUT_MS`
   (default: `#{900_000}` ms). The worker path refuses to recurse into another
@@ -32,6 +36,9 @@ defmodule Hering.Execution.Worker do
   @original_build_env "HERING_WORKER_ORIGINAL_BUILD_PATH"
   @controller_pid_env "HERING_WORKER_CONTROLLER_PID"
   @controller_start_env "HERING_WORKER_CONTROLLER_START"
+  @suite_result_env "HERING_SUITE_RESULT_PATH"
+  @suite_seed_env "HERING_TEST_SEED"
+  @baseline_result_env "HERING_BASELINE_RESULT_PATH"
   @default_timeout_ms 900_000
   @timeout_exit_status 124
   @conflict_exit_status 75
@@ -74,7 +81,16 @@ defmodule Hering.Execution.Worker do
       :ok ->
         File.mkdir_p!(stage_dir)
         work_root = Path.join(System.tmp_dir!(), "hering-worker-#{run_id}")
-        {build_dir, original_build_dir} = prepare_isolated_build(root, work_root)
+
+        {build_dir, original_build_dir} = prepare_isolated_build(root, work_root, "worker")
+        baseline_build_dir = original_build_dir
+
+        baseline_name = "hering_baseline_#{run_id}"
+        coverdata = Path.join([root, "cover", baseline_name <> ".coverdata"])
+        baseline_result = Path.join(stage_dir, "baseline_result.json")
+        worker_result = Path.join(stage_dir, "worker_result.json")
+        line_sites_file = Path.join(stage_dir, "line_sites.json")
+        {shared_args, seed} = shared_suite_args(args)
 
         controller_start =
           case PublicationLock.owner(root) do
@@ -82,31 +98,75 @@ defmodule Hering.Execution.Worker do
             _other -> ""
           end
 
-        env = [
+        baseline_env = [
+          {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
+          {String.to_charlist(@controller_pid_env), String.to_charlist(System.pid())},
+          {String.to_charlist(@controller_start_env), String.to_charlist(controller_start)},
+          {~c"MIX_ENV", ~c"test"},
+          {~c"MIX_BUILD_PATH", String.to_charlist(baseline_build_dir)},
+          {String.to_charlist(@suite_result_env), String.to_charlist(baseline_result)},
+          {String.to_charlist(@suite_seed_env), String.to_charlist(Integer.to_string(seed))}
+        ]
+
+        # When the reference runs in the project's normal default build tree,
+        # do not leak the controller's MIX_BUILD_PATH into user tests: nested
+        # `mix` commands in tests must use their own project builds. The
+        # default build path resolves to baseline_build_dir anyway.
+        default_build_dir = Path.join([Path.expand(root), "_build", "test"])
+
+        baseline_env =
+          if Path.expand(baseline_build_dir) == default_build_dir do
+            Enum.reject(baseline_env, fn {key, _value} -> key == ~c"MIX_BUILD_PATH" end)
+          else
+            baseline_env
+          end
+
+        worker_env = [
           {String.to_charlist(@worker_env), ~c"1"},
           {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
           {String.to_charlist(@stage_env), String.to_charlist(stage_dir)},
           {String.to_charlist(@controller_pid_env), String.to_charlist(System.pid())},
           {String.to_charlist(@controller_start_env), String.to_charlist(controller_start)},
+          {String.to_charlist(@suite_result_env), String.to_charlist(worker_result)},
+          {String.to_charlist(@suite_seed_env), String.to_charlist(Integer.to_string(seed))},
+          {String.to_charlist(@baseline_result_env), String.to_charlist(baseline_result)},
           {~c"MIX_ENV", ~c"test"},
           {~c"MIX_BUILD_PATH", String.to_charlist(build_dir)},
           {String.to_charlist(@original_build_env), String.to_charlist(original_build_dir)}
         ]
 
         try do
-          case spawn_worker(args, root, env) do
-            {:ok, exit_status} ->
-              finish_controller(exit_status, run_id, stage_dir, final_report)
+          baseline_args =
+            ["--cover", "--export-coverage", baseline_name | shared_args]
 
+          with {:ok, baseline_status} <-
+                 spawn_baseline(baseline_args, root, baseline_env),
+               :ok <- validate_baseline_run(baseline_status, baseline_result, coverdata),
+               {:ok, line_sites} <-
+                 Hering.LineCoverage.Reference.sites(coverdata, root, baseline_build_dir),
+               :ok <- write_line_sites(line_sites_file, line_sites),
+               {:ok, exit_status} <-
+                 spawn_worker(shared_args, root, worker_env) do
+            finish_controller(exit_status, run_id, stage_dir, final_report)
+          else
             {:timeout, elapsed_ms} ->
               IO.puts(
                 :stderr,
-                "Hering worker timed out after #{elapsed_ms}ms; no report published"
+                "Hering isolated run timed out after #{elapsed_ms}ms; no report published"
               )
 
               @timeout_exit_status
+
+            {:error, {:baseline_failed, status, reason}} ->
+              IO.puts(:stderr, "Hering isolated reference run failed: #{inspect(reason)}")
+              if is_integer(status) and status > 0 and status < 256, do: status, else: 1
+
+            {:error, reason} ->
+              IO.puts(:stderr, "Hering isolated reference run failed: #{inspect(reason)}")
+              1
           end
         after
+          File.rm(coverdata)
           File.rm_rf(stage_dir)
           cleanup_stale_stages(cover_dir)
           File.rm_rf(work_root)
@@ -144,6 +204,17 @@ defmodule Hering.Execution.Worker do
   end
 
   defp format_owner(other), do: inspect(other)
+
+  @doc false
+  def baseline_watchdog! do
+    start_controller_watchdog(
+      System.get_env(@controller_pid_env),
+      System.get_env(@controller_start_env),
+      System.get_env(@stage_env)
+    )
+
+    :ok
+  end
 
   @doc """
   Runs inside the disposable worker BEAM.
@@ -215,10 +286,18 @@ defmodule Hering.Execution.Worker do
           end
 
         ensure_controller_alive!(controller_pid, controller_start, stage_dir)
+        ensure_test_results_equal!(stage_dir)
 
         finish_result =
           try do
-            Hering.MixAdapter.finish_project(state, output: stage_dir, announce: false)
+            {line_sites, instrumentation} = reference_line_data(stage_dir, state.files)
+
+            Hering.MixAdapter.finish_project(state,
+              output: stage_dir,
+              announce: false,
+              line_sites: line_sites,
+              instrumentation: instrumentation
+            )
           rescue
             exception -> {:error, {:report_exception, Exception.message(exception)}}
           catch
@@ -308,9 +387,8 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp prepare_isolated_build(root, work_root) do
-    build_dir = Path.join(work_root, "build")
-    File.rm_rf!(work_root)
+  defp prepare_isolated_build(root, work_root, name) do
+    build_dir = Path.join(work_root, name)
     File.mkdir_p!(build_dir)
 
     source_build =
@@ -388,7 +466,15 @@ defmodule Hering.Execution.Worker do
     end
   end
 
+  defp spawn_baseline(args, root, env) do
+    spawn_mix_process(["test" | args], "hering.baseline", args, root, env)
+  end
+
   defp spawn_worker(args, root, env) do
+    spawn_mix_process(["test" | args], "hering", args, root, env)
+  end
+
+  defp spawn_mix_process(_test_args, task, args, root, env) do
     elixir = System.find_executable("elixir") || raise "elixir executable not found in PATH"
     timeout_ms = worker_timeout_ms()
 
@@ -396,12 +482,21 @@ defmodule Hering.Execution.Worker do
       Code.required_files()
       |> Enum.flat_map(&["-r", &1])
 
+    mix_args =
+      case task do
+        "hering.baseline" ->
+          ["-S", "mix", "hering.baseline" | args]
+
+        "hering" ->
+          ["-S", "mix", "hering" | args]
+      end
+
     port =
       Port.open({:spawn_executable, elixir}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        {:args, required_file_args ++ ["-S", "mix", "hering" | args]},
+        {:args, required_file_args ++ mix_args},
         {:cd, root},
         {:env, env}
       ])
@@ -413,6 +508,138 @@ defmodule Hering.Execution.Worker do
       end
 
     wait_for_port(port, os_pid, System.monotonic_time(:millisecond) + timeout_ms, timeout_ms)
+  end
+
+  defp shared_suite_args(args) do
+    seed =
+      case find_seed(args) do
+        nil -> 1_000_000 + :rand.uniform(899_999)
+        value -> value
+      end
+
+    args =
+      if find_seed(args) == nil do
+        args ++ ["--seed", Integer.to_string(seed)]
+      else
+        args
+      end
+
+    formatter_args = [
+      "--formatter",
+      "ExUnit.CLIFormatter",
+      "--formatter",
+      "Hering.Execution.SuiteResultFormatter"
+    ]
+
+    {args ++ formatter_args, seed}
+  end
+
+  defp find_seed([]), do: nil
+  defp find_seed(["--seed", value | _]), do: parse_seed(value)
+  defp find_seed(["-s", value | _]), do: parse_seed(value)
+  defp find_seed([_ | rest]), do: find_seed(rest)
+
+  defp parse_seed(value) do
+    case Integer.parse(value) do
+      {seed, ""} -> seed
+      _ -> raise ArgumentError, "invalid --seed value: #{inspect(value)}"
+    end
+  end
+
+  defp validate_baseline_run(status, result_path, coverdata) do
+    cond do
+      not File.regular?(result_path) ->
+        {:error, {:baseline_failed, status, {:missing_baseline_result, result_path}}}
+
+      not File.regular?(coverdata) ->
+        {:error, {:baseline_failed, status, {:missing_baseline_coverdata, coverdata}}}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp write_line_sites(path, line_sites) do
+    tmp = path <> ".tmp"
+
+    try do
+      File.write!(tmp, JSON.encode!(line_sites) <> "\n")
+      File.rename!(tmp, path)
+      :ok
+    rescue
+      exception -> {:error, {:line_sites_write_failed, Exception.message(exception)}}
+    end
+  end
+
+  defp ensure_test_results_equal!(stage_dir) do
+    baseline = read_json_file(Path.join(stage_dir, "baseline_result.json"))
+
+    worker =
+      read_json_file(
+        System.get_env(@suite_result_env) || Path.join(stage_dir, "worker_result.json")
+      )
+
+    cond do
+      not is_map(baseline) or not is_map(worker) ->
+        Mix.raise("Hering baseline and worker test results are unavailable; no report published")
+
+      baseline != worker ->
+        differing = result_differences(baseline, worker)
+        suffix = if differing == [], do: "", else: " (#{Enum.join(differing, ", ")})"
+        Mix.raise("Hering baseline and worker test results differ#{suffix}; no report published")
+
+      true ->
+        :ok
+    end
+  end
+
+  defp result_differences(baseline, worker) do
+    base_tests = Map.new(Map.get(baseline, "tests", []), &{&1["id"], &1["outcome"]})
+    worker_tests = Map.new(Map.get(worker, "tests", []), &{&1["id"], &1["outcome"]})
+
+    ids =
+      (Map.keys(base_tests) ++ Map.keys(worker_tests))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    ids
+    |> Enum.filter(fn id -> Map.get(base_tests, id) != Map.get(worker_tests, id) end)
+    |> Enum.take(5)
+    |> Enum.map(fn id -> "#{id}: #{base_tests[id]} vs #{worker_tests[id]}" end)
+    |> then(fn details ->
+      if map_size(base_tests) != map_size(worker_tests) or length(ids) > 5,
+        do: details ++ ["#{length(ids)} differing ids total"],
+        else: details
+    end)
+  end
+
+  defp reference_line_data(stage_dir, files) do
+    line_sites = read_json_file(Path.join(stage_dir, "line_sites.json"))
+
+    if is_list(line_sites) do
+      # The canonical report source manifest is the project's Elixir source
+      # scope. A baseline Mix :cover run may also instrument Erlang modules in
+      # `src/`; those are outside Hering's declared report scope and are not
+      # silently added to the manifest. Line sites for every report file are
+      # the original :cover counters unchanged.
+      allowed = MapSet.new(Enum.map(files, & &1["path"]))
+      scoped_sites = Enum.filter(line_sites, &MapSet.member?(allowed, &1["file"]))
+      {scoped_sites, Hering.Report.instrumentation_identity(:separate_cover_reference)}
+    else
+      Mix.raise("Hering reference line data is unavailable; no report published")
+    end
+  end
+
+  defp read_json_file(path) do
+    with {:ok, body} <- File.read(path) do
+      try do
+        JSON.decode!(body)
+      rescue
+        _ -> nil
+      end
+    else
+      _ -> nil
+    end
   end
 
   defp wait_for_port(port, os_pid, deadline, timeout_ms) do

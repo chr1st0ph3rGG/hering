@@ -152,6 +152,10 @@ defmodule Hering.MixAdapter do
 
     * `:output` - report directory (default `"cover"`)
     * `:announce` - whether to print the report path (default `true`)
+    * `:line_sites` - owner-approved separate `:cover` reference line sites
+      (replaces Hering's derived line sites; the four other metrics unchanged)
+    * `:instrumentation` - instrumentation identity for the selected line
+      measurement origin
   """
   @spec finish_project(map(), keyword()) :: {:ok, map(), String.t()}
   def finish_project(state, opts \\ []) when is_map(state) and is_list(opts) do
@@ -160,11 +164,35 @@ defmodule Hering.MixAdapter do
         {:ok, snapshot, meta} ->
           completeness = Map.get(state, :completeness, default_adapter_completeness())
 
+          line_sites = Keyword.get(opts, :line_sites)
+          instrumentation = Keyword.get(opts, :instrumentation)
+
+          completeness =
+            if is_list(line_sites) do
+              line_completeness =
+                if Enum.any?(state.unsupported, &(&1["kind"] in ["line", "statement"])),
+                  do: "incomplete",
+                  else: "complete"
+
+              Map.put(completeness, "line", line_completeness)
+            else
+              completeness
+            end
+
           scope =
             Map.get(state, :scope, %{
               "mode" => "files",
               "files" => Enum.map(state.files, & &1["path"])
             })
+
+          extra_opts =
+            []
+            |> then(fn acc ->
+              if is_list(line_sites), do: [{:line_sites, line_sites} | acc], else: acc
+            end)
+            |> then(fn acc ->
+              if instrumentation, do: [{:instrumentation, instrumentation} | acc], else: acc
+            end)
 
           report =
             Report.finalize(
@@ -174,7 +202,7 @@ defmodule Hering.MixAdapter do
               Map.get(state, :excluded, []),
               completeness,
               snapshot,
-              finalize_options(state, scope, meta.active_writers)
+              finalize_options(state, scope, meta.active_writers) ++ extra_opts
             )
 
           output = Keyword.get(opts, :output, "cover")

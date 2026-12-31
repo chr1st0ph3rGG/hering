@@ -162,3 +162,78 @@ here. The owner must choose one of the following bounded next steps:
 Stop at this decision gate until the owner approves a bounded next step.
 Independent review/acceptance is required; no Hex publication or protected
 branch merge is authorized by this ADR.
+
+## Addendum: Owner selected option 1; WP40.3 parity trial failed
+
+The owner approved option 1 for WP40.3 (`:cover` exclusively as the line
+backend in the isolated BEAM worker, one test execution, preserve existing
+Hering instrumentation and measurements, prove actual parity). A bounded
+implementation attempt integrated `:cover.compile_beam/1` over already
+Hering-instrumented worker beams in a single suite run and added report
+identity `instrumentation.config.line_backend = "otp_cover"`.
+
+Result: **exact parity failed on the WP40.2 deterministic rich fixture on
+Elixir 1.20.5 / OTP 28.5** (all mode commands exited 0, so this is not a test
+or oracle failure). Unmodified Mix `:cover` baseline: 44 executable lines /
+37 covered. `:cover` over Hering-instrumented worker beams: 39 lines / 32
+covered. Seven native-only executable lines, two Hering-only lines, and one
+call-count mismatch (`lib/line_fixtures.ex:30`: native 4, Hering 2). Details
+and raw evidence are recorded in `.hering/evidence/WP40.3.md` and
+`.hering/evidence/wp403/`.
+
+A minimal line-metadata experiment repaired simple literal-body fixture
+differences but not multiline boolean conditions, case/rescue literal arms,
+compile-time attribute bodies, or extra generated definition lines. Closing
+these differences would require broader changes to Hering's source-AST
+rewriting/line metadata or a second baseline execution, both outside the
+approved single-execution preservation scope. The partial production
+integration was reverted; no `:cover` dependency, SPEC/schema change, or
+report identity change remains on this branch. Exact parity and therefore
+the WP40.3 acceptance gate remain unmet. A new explicit owner decision is
+required before further implementation.
+
+
+## Owner decision after the failed option 1 parity trial: option 2
+
+The owner selected option 2 with these constraints: two separate isolated
+measurement runs with identical test selection and execution conditions as
+close as practical; line coverage taken directly from the original `:cover`
+run; the four other metrics unchanged; measurement origin and separate test
+executions documented transparently; runtime cost measured with the existing
+benchmark; differing test results must not be treated as equivalent runs.
+
+Implementation summary:
+- Controller `mix hering` prepares one isolated Hering worker build and runs a
+  separate reference BEAM using the original built-in Mix `:cover` tool
+  (`Mix.Tasks.Hering.Baseline` only forces `test_coverage: []` so the
+  project's adapter configuration cannot replace the built-in tool, then runs
+  `Mix.Task.run("test", ["--cover", "--export-coverage", ...])`). The baseline
+  runs in the original warm build tree; the worker runs in a separate build
+  copy with its existing app-dir remapping. Both receive the same explicit
+  ExUnit seed, formatter flags and test arguments.
+- `Hering.LineCoverage.Reference` imports the exported coverdata in the
+  controller, reads exact `:cover` calls/coverage line data, maps every module
+  to its project-relative source via compile-info beam indexes, validates
+  calls/coverage consistency and fails closed on any unmapped module or
+  malformed data. The resulting canonical line sites replace only Hering's
+  line sites during report finalization; statement/function/branch/condition
+  sites and hits are untouched.
+- Both runs load `Hering.Execution.SuiteResultFormatter`, which writes sorted
+  test identifiers/outcomes to JSON. The worker compares baseline and worker
+  result sets after its suite; any missing file or difference aborts before
+  report publication. Equal failing test suites remain publishable with the
+  non-zero test exit status, preserving existing behavior.
+- Report provenance uses a distinct instrumentation identity
+  (`line_backend = "otp_cover_separate_run"`,
+  `line_origin = "isolated_mix_test_cover_reference"`,
+  `test_execution = "separate_isolated_runs_require_equal_results"`), accepted
+  by provenance verification and intentionally rejected when merging with
+  legacy statement-derived reports.
+- Controller crash cleanup is preserved for both runs (baseline and worker
+  watchdogs remove staging); stale baseline coverdata files are removed after
+  analysis. Missing/stale baseline data fails without publishing a report.
+
+This is not a single-command single-execution parity claim: users pay for two
+isolated test executions, and the measured runtime overhead must be reported
+from the existing benchmark separately from coverage correctness. Full
+ecosystem parity/release evidence remains WP40.4.

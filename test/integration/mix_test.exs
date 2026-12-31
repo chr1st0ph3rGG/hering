@@ -16,10 +16,19 @@ defmodule Hering.MixIntegrationTest do
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
 
-    coverage_config =
-      case Keyword.get(opts, :coverage_output) do
-        nil -> "tool: Hering.MixAdapter"
-        output -> "tool: Hering.MixAdapter, output: #{inspect(output)}"
+    coverage_line =
+      case Keyword.get(opts, :test_coverage, :hering) do
+        :default ->
+          ""
+
+        :hering ->
+          coverage_config =
+            case Keyword.get(opts, :coverage_output) do
+              nil -> "tool: Hering.MixAdapter"
+              output -> "tool: Hering.MixAdapter, output: #{inspect(output)}"
+            end
+
+          "          test_coverage: [#{coverage_config}]\n"
       end
 
     mix_exs = """
@@ -33,8 +42,7 @@ defmodule Hering.MixIntegrationTest do
           elixir: "~> 1.18",
           start_permanent: false,
           deps: deps(),
-          test_coverage: [#{coverage_config}]
-        ]
+    #{coverage_line}        ]
       end
 
       def application do
@@ -290,6 +298,99 @@ defmodule Hering.MixIntegrationTest do
              "lib/hering_demo/counter.ex",
              "lib/hering_demo/uncalled.ex"
            ]
+  end
+
+  test "separate isolated reference cover line parity and result equality" do
+    dir = new_project("separate_cover_parity", test_coverage: :default)
+
+    write!(dir, "test/test_helper.exs", """
+    File.write!(Path.join(File.cwd!(), "suite_runs.log"), "run\\n", [:append])
+    ExUnit.start()
+    """)
+
+    {cover_output, 0} =
+      mix(dir, ["test", "--cover", "--export-coverage", "bench_native"],
+        env: [{"MIX_ENV", "test"}]
+      )
+
+    assert cover_output =~ "passed" or cover_output =~ "0 failures"
+
+    assert File.read!(Path.join(dir, "suite_runs.log"))
+           |> String.split("\n", trim: true)
+           |> length() == 1
+
+    oracle_json = Path.join(dir, "oracle_cover.json")
+    export_script = Path.expand("benchmarks/ecosystem/export_native.exs")
+
+    {_export_output, 0} =
+      System.cmd(
+        "elixir",
+        [export_script, Path.join(dir, "cover/bench_native.coverdata"), oracle_json, dir],
+        cd: dir,
+        stderr_to_stdout: true
+      )
+
+    native = oracle_json |> File.read!() |> JSON.decode!()
+    assert native["errors"] == []
+    assert native["unmapped_modules"] == []
+    File.rm!(Path.join(dir, "suite_runs.log"))
+
+    {worker_output, 0} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+    assert worker_output =~ "Hering coverage report"
+
+    assert File.read!(Path.join(dir, "suite_runs.log"))
+           |> String.split("\n", trim: true)
+           |> length() == 2
+
+    report = report!(dir)
+    assert Hering.Report.validate!(report) == report
+
+    native_lines =
+      for {file, lines} <- native["files"], {line, hits} <- lines, into: %{} do
+        {{file, String.to_integer(line)}, hits}
+      end
+
+    hering_lines =
+      report["sites"]
+      |> Enum.filter(&(&1["kind"] == "line"))
+      |> Map.new(fn site -> {{site["file"], site["line"]}, site["hits"]} end)
+
+    assert hering_lines == native_lines
+
+    assert report["provenance"]["instrumentation"]["config"]["line_backend"] ==
+             "otp_cover_separate_run"
+
+    assert report["provenance"]["instrumentation"]["config"]["line_origin"] ==
+             "isolated_mix_test_cover_reference"
+
+    assert function_sites(report) == expected_function_sites()
+  end
+
+  test "differing baseline and worker test results publish no combined report" do
+    dir = new_project("separate_result_mismatch")
+
+    write!(dir, "test/flaky_result_test.exs", """
+    defmodule HeringDemo.FlakyResultTest do
+      use ExUnit.Case, async: false
+
+      test "passes only on first isolated execution" do
+        marker = Path.join(File.cwd!(), "first_run.marker")
+
+        if File.exists?(marker) do
+          flunk("second isolated run differs from baseline")
+        else
+          File.write!(marker, "ran")
+          assert true
+        end
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+
+    assert status != 0
+    assert output =~ "test results differ"
+    refute File.exists?(Path.join(dir, "cover/hering.json"))
   end
 
   test "failing test suite exits non-zero but still writes the report" do

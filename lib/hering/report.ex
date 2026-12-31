@@ -81,6 +81,33 @@ defmodule Hering.Report do
   end
 
   @doc """
+  Instrumentation identity for the owner-approved separate :cover reference
+  line backend. The line metric comes directly from an isolated unmodified
+  Mix `mix test --cover` run; the four other metrics still come from Hering.
+  """
+  @spec instrumentation_identity(:separate_cover_reference) :: map()
+  def instrumentation_identity(:separate_cover_reference) do
+    base = instrumentation_identity()
+
+    Map.update!(base, "config", fn config ->
+      config
+      |> Map.put("line_backend", "otp_cover_separate_run")
+      |> Map.put("line_origin", "isolated_mix_test_cover_reference")
+      |> Map.put("test_execution", "separate_isolated_runs_require_equal_results")
+    end)
+  end
+
+  def instrumentation_identity(other) do
+    raise ArgumentError, "unknown instrumentation identity: #{inspect(other)}"
+  end
+
+  @doc "All instrumentation identities accepted by provenance verification."
+  @spec valid_instrumentation_identities() :: [map()]
+  def valid_instrumentation_identities do
+    [instrumentation_identity(), instrumentation_identity(:separate_cover_reference)]
+  end
+
+  @doc """
   Builds and attaches canonical provenance for `scope` to a report.
 
   The snapshot identity is a deterministic digest over the canonical source
@@ -360,7 +387,9 @@ defmodule Hering.Report do
       raise ArgumentError, "Report.finalize options must be a keyword list"
     end
 
-    unknown = Keyword.keys(opts) -- [:provenance, :result, :active_writers, :build]
+    unknown =
+      Keyword.keys(opts) --
+        [:provenance, :result, :active_writers, :build, :line_sites, :instrumentation]
 
     if unknown != [] do
       raise ArgumentError, "unknown Report.finalize options: #{inspect(unknown)}"
@@ -369,21 +398,32 @@ defmodule Hering.Report do
     line_hits = derive_line_hits(sites, snapshot)
 
     finalized_sites =
-      Enum.map(sites, fn site ->
-        hits =
-          case site["kind"] do
-            "line" -> Map.get(line_hits, site["id"], 0)
-            _ -> Map.get(snapshot, site["id"], 0)
-          end
+      case Keyword.fetch(opts, :line_sites) do
+        {:ok, line_sites} when is_list(line_sites) ->
+          non_line =
+            sites
+            |> Enum.reject(&(&1["kind"] == "line"))
+            |> Enum.map(fn site -> Map.put(site, "hits", Map.get(snapshot, site["id"], 0)) end)
 
-        Map.put(site, "hits", hits)
-      end)
+          non_line ++ line_sites
+
+        :error ->
+          Enum.map(sites, fn site ->
+            hits =
+              case site["kind"] do
+                "line" -> Map.get(line_hits, site["id"], 0)
+                _ -> Map.get(snapshot, site["id"], 0)
+              end
+
+            Map.put(site, "hits", hits)
+          end)
+      end
 
     report = build(files, finalized_sites, unsupported, excluded, completeness)
 
     report =
       case Keyword.fetch(opts, :provenance) do
-        {:ok, scope} -> put_provenance(report, scope)
+        {:ok, scope} -> put_provenance(report, scope, Keyword.take(opts, [:instrumentation]))
         :error -> report
       end
 
@@ -950,9 +990,7 @@ defmodule Hering.Report do
   end
 
   defp verify_instrumentation(provenance) do
-    expected = instrumentation_identity()
-
-    if provenance["instrumentation"] == expected do
+    if provenance["instrumentation"] in valid_instrumentation_identities() do
       :ok
     else
       {:error, {:instrumentation_mismatch, provenance["instrumentation"]}}
