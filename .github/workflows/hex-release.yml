@@ -1,0 +1,152 @@
+name: Hex release
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hex-release.yml'
+      - '.github/workflows/ci.yml'
+      - 'mix.exs'
+      - 'mix.lock'
+      - 'lib/**'
+      - 'priv/**'
+      - 'README.md'
+      - 'docs/**'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact version from mix.exs (e.g. 0.1.0)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish to Hex and create the GitHub release (false = checks only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hex-release-${{ github.event_name == 'workflow_dispatch' && 'publish' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20'
+          otp-version: '28'
+      - name: Validate release input
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          mix run --no-compile --no-deps-check --no-start -e 'unless Mix.Project.config()[:version] == System.fetch_env!("REQUESTED_VERSION"), do: System.halt(1)'
+      - name: Prepare docs and package
+        run: |
+          mix local.hex --force
+          mix deps.get
+          mix docs
+          test -s doc/index.html
+          mix hex.build
+          mix hex.build --unpack --output "$RUNNER_TEMP/hering-package"
+          mix hex.publish --dry-run
+      - name: Smoke-test the unpacked Hex package
+        run: |
+          test -f "$RUNNER_TEMP/hering-package/priv/hering/report.html"
+          work="$RUNNER_TEMP/hering-smoke"
+          mix new "$work" --app hering_smoke
+          cd "$work"
+          cat > mix.exs <<'EOF'
+          defmodule HeringSmoke.MixProject do
+            use Mix.Project
+
+            def project do
+              [
+                app: :hering_smoke,
+                version: "0.1.0",
+                elixir: "~> 1.18",
+                deps: [{:hering, path: System.fetch_env!("HERING_PACKAGE_PATH"), only: :test, runtime: false}]
+              ]
+            end
+
+            def application, do: [extra_applications: [:logger]]
+          end
+          EOF
+          export HERING_PACKAGE_PATH="$RUNNER_TEMP/hering-package"
+          export MIX_ENV=test
+          mix deps.get
+          mix test
+          mix hering
+          mix hering.html
+          test -s cover/hering.json
+          test -s cover/hering.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hex-package-preview
+          path: |
+            hering-*.tar
+            doc/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    needs: [ci, package]
+    runs-on: ubuntu-latest
+    environment: hex-release
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20'
+          otp-version: '28'
+      - name: Check release identity
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mix run --no-compile --no-deps-check --no-start -e 'unless Mix.Project.config()[:version] == System.fetch_env!("VERSION"), do: System.halt(1)'
+          if git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "Tag v$VERSION already exists. Refusing to publish again."
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 2
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "GitHub release already exists."
+            exit 1
+          fi
+      - name: Prepare release
+        run: |
+          mix local.hex --force
+          mix deps.get
+          mix docs
+          mix hex.publish --dry-run
+      - name: Publish package and HexDocs
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          test -n "$HEX_API_KEY"
+          mix hex.publish --yes --wait
+      - name: Create GitHub release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Hering v$VERSION" --generate-notes
