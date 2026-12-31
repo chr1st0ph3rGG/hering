@@ -1,0 +1,824 @@
+{
+  "version": 2,
+  "entries": [
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:dea3bb88aa3d4c2abed57f865937160ecbea7f2269d87c0c204a83cff6f27e35",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Deletes the controller-owned lock metadata directory only after run ID and lock ID match; the kernel socket remains the authority.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:00b7cfcc28dc3499c72ac1556206d416c6fdd4446fa4daa0ab24e63e78cd8e64",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates or cleans the fixed cover lock metadata directory derived from the caller's trusted project root while holding the exclusive kernel socket.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:e27e9e1533a347f7932304133c611612dcf14ce598dae10dd2e70b2da53d5871",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates or cleans the fixed cover lock metadata directory derived from the caller's trusted project root while holding the exclusive kernel socket.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:98ef7953d3a363d60e242e9439c9f6dd1a5ebec77719e3fd8a965cce18150e60",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates or cleans the fixed cover lock metadata directory derived from the caller's trusted project root while holding the exclusive kernel socket.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:9154e137ad52fcf760b279a4d358f84c783b53c8985e5920bc5678577605728b",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates or cleans the fixed cover lock metadata directory derived from the caller's trusted project root while holding the exclusive kernel socket.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:4200b15727963b58f080db7f6c7f0de79f66c553404c070cc8e07248b5c3e2b7",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads or atomically writes fixed lock metadata files inside the controller-owned project directory; metadata does not determine the publication root.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:533948b8e87cf5ce0dc2f660195cdba5525e6eaaf6a38ed166c0ea50d34616b0",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads or atomically writes fixed lock metadata files inside the controller-owned project directory; metadata does not determine the publication root.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/publication_lock.ex",
+      "id": "v2:31336e3ef216871cd41dd23bbb709a0bb4828e1f69607838e87afc6fd6b9302d",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads or atomically writes fixed lock metadata files inside the controller-owned project directory; metadata does not determine the publication root.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/suite_result_formatter.ex",
+      "id": "v2:74149715ce38c2f652b904844a8ce6c24b1136fd97732ba9aa58332870a0d7d1",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Writes the test-result JSON to the staging destination supplied by the controller through its private worker environment; no report field controls the output path.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:d7c9dddb16571efdadc2477cf366c8b8c41e78dce4f5009dc26973bb4e526a3f",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:a6a5f329832c30b01cc1e1528ef0f91b3c4cb63b8c8b74ea7e19478e6d43d586",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:06c05d96558aecc7f31f3da5aebcef850eeabcfcd47165d7ac5ea3bfeb7e4418",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:854e81710788cffc8e54a4da57d5012ffe9eba50069c1e8956e9ff2545922b90",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:2c88e3a54eb145909765c22bcaeab12a3f6f6e84f9bd78d314e8fd9dbdffe189",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:b26785080dd2a804b7bcbfe7f461fe0992c7ee5613527b2a5acb4ceab9df9047",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:02274cf8eac70a47a320b7f78225ccb998dbc8f652150295683425f324e277c4",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:67ca55cbde4ecc2b3903013dc2a7c4c8fc5fa6b5c541e97d1ae8b6c0fdaad1d4",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:590170f456d231a0f4cb1721a1391b7fdff5c084769ce2e85a76125876702aa6",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:918f3edd0f82b54d7a58e876bffd81ffe31f15eae4a186c07f7b6d568ede11ee",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Copies the configured trusted Mix build tree to a controller-created temporary build directory for isolated execution; file names come from the source build directory.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:6e35b6426e8d26621eac611eaac73ab1863290b1e4cadf4b84718b8a87fc7022",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Copies the configured trusted Mix build tree to a controller-created temporary build directory for isolated execution; file names come from the source build directory.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:721775402ef6152494abaef3e09aa8818518de5413ae3bf4e357b86c7d5aaaa0",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Copies the configured trusted Mix build tree to a controller-created temporary build directory for isolated execution; file names come from the source build directory.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:666a6a38e7a13ce4ee1272d21400298a711883016145f5eb6d7ad7df457c42ce",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:b4f0e6e82bfa646d9bb6472362837cb41207c155f0597bc4437e2907e0aee6b7",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:7b125ef86f763309f8bb140ffce37c251c9f8464f0d987399be4b6ffe2fea004",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:9c1a6f97c3bbadf9aa9c56f17cf4cd4b14562065185ab2bee23b81ae70dff67e",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:7dc1e6159cc80759bbf22d8937ea077cc3a347b45673a3beea61b8e556921e04",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:0480db6f9c31bd6ee811cbaba73aebb18611c24fe9defc2c1d081e737639bbf7",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads/writes the controller-selected fixed staging manifest, result, status or report file; staged JSON is validated before publication and cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:b63b8e0759393e79ba960101c29d459a120493aef370b1e1019f95adf8f8bdb3",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/execution/worker.ex",
+      "id": "v2:bcba4f3bf151976c606e6b89558b0e0d5f5426db2062f61cc815be8fddb7c4e0",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Internal cleanup or staging creation under the trusted project/work directory selected by the controller; stage names and paths are controller-owned, not report paths.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/export/html.ex",
+      "id": "v2:7edd615c7a87c56102cd35bc9cbdae7ed090f33aa95ceac2764528877893b868",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Report.validate! and verify_sources check normalized source identities; the exporter rejects symlinks in path components and rechecks file hash before embedding.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/export/html.ex",
+      "id": "v2:d15751ebfac420d89b7e925cb29e35016c06733978694464415b69fdcadce122",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads the bundled Hering HTML template from the installed application directory.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/context.ex",
+      "id": "v2:5f5ef4313111072f8a643391bdda0158bd2f52abf32917132b50b794a3d9fe30",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/context.ex",
+      "id": "v2:bd73ddd3916e95366950a16287adc7aa340de033503e9a40e47c6569c7b03780",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Converts parts of an already resolved Elixir module atom into lexical AST names; bounded by the trusted source compilation, not report JSON.",
+      "rule_id": "SBLW013"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:096f2060b8046069cbaa7e240cfc2dbe2a94e63beef11ca89dffcf88be3cae0e",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:e1d50310f453d18460abf2253527fe90f09aa47c5ce7c5f58598b0efff4c2061",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:94e63cf241601a8f847d4456cbb7354bbe014f55fe18c00686b70e66e994b368",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:fc53d38f826f2d6b6dca9c0967600cd0105fdc0a9186b49e17adb94b748e076c",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:36b751f973a01f5109935f1233adef5e1980ef720b910761e3fd88dc52c5d111",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:cc7e1d08783e66817332cdf5cc7c9212c73d823a7b59694a23d9924f11ed16e1",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Constructs a module identity from trusted project AST aliases/protocol definitions as required by the source instrumenter; not an externally supplied report name.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "id": "v2:dda6bf6b29eee77436d10d15f2de7412680cfe3c0d9e4d8db5f98012f5c0ed58",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Converts parts of an already resolved Elixir module atom into lexical AST names; bounded by the trusted source compilation, not report JSON.",
+      "rule_id": "SBLW013"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:5a5e9ee06e0562657fb35916346dc219a4d0c88c09b52d6487caf6b4b75ff182",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Explicit caller-selected report output directory; only the fixed hering.json artifact is removed/written.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:836d1186cbc9122360feefa378225328edaef479c99bc527e38d5260f0a79402",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Explicit caller-selected report output directory; only the fixed hering.json artifact is removed/written.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:82ef11dbd36200e7d39b684b0655030728c1e2d627d7f63161b0c4bede7b0e4c",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:4bf5ffb7553ce2a6c8e13903e143ad4b31ebfa33df2aac0172f6ae950f2c43aa",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:8fbdc6b51295e70e83e7f6fde3a2eb3e1fba3a0511a340aea5e592f94c9c876b",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:87b89dee92d95932898a069d6b673d6bbbfb3bac44ef979a4b20853b5946ce7e",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:08a5d77a4eb04d87daffd28b47e8fa217796897c502b782c7bf9956a48948d12",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Unique controller-private worker module name, generated from System.unique_integer in the disposable worker BEAM; not report input.",
+      "rule_id": "SBLW042"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:538fa3ffaa076e846ec88baa31bfb0b670307e0be11ddb89100d0338854626f8",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:25b0cf8ccc0112fcaa6e4e500cdf3254612bf8b0288ffedcb2e9dd363820e9df",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:9f168640d251b17baa257f27b6992142e79c1e75f779ec6301cfe6723eaee109",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Creates compiler mirror/build files and copies compiled BEAMs inside the controller-selected isolated build directory; filenames are derived from internal indices or compiled beam basenames.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:7f432bcceb20dad11ca5a1ed7922e62f571250d15ce248c88ff006ea5fe2036e",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads source paths enumerated from the caller's trusted Mix compilation configuration; not paths from imported coverage JSON.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/mix_adapter.ex",
+      "id": "v2:aeb83ba301c152a7ac9e397726057e70d0e7aeb7128507b4cb469fbce2acf57e",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Explicit source compilation is the requested behavior of this trusted-project instrumentation/fixture API, not an external report execution path. The worker is not a security sandbox.",
+      "rule_id": "SBLW043"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/report.ex",
+      "id": "v2:3444452138e20b98b3b88e6a50bf3662705f1131006c70c18406bc49e16ba829",
+      "owner": "chr1st0ph3rGG",
+      "reason": "The public write API writes the report to an explicit path selected by its caller; report data cannot select the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/report.ex",
+      "id": "v2:541d171aeb157371b45cd4749747c1d29ab23d4a087e9e05845c7bde0902d492",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Reads the fixed mix.lock file under the caller's trusted project root for build fingerprinting; content is parsed rather than evaluated.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/session.ex",
+      "id": "v2:758c881efadeb3d7a3c1a56403f4dc07dffa6854b129879e664fd4c7c16d927f",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Explicit fixture path supplied by the trusted caller for source instrumentation; the session API is not a sandbox.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "rule",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/hering/session.ex",
+      "id": "v2:57f40aa6af29087969924297ad7705772f435e3471d60271bb24d3e3eba6b23b",
+      "owner": "chr1st0ph3rGG",
+      "reason": "Explicit source compilation is the requested behavior of this trusted-project instrumentation/fixture API, not an external report execution path. The worker is not a security sandbox.",
+      "rule_id": "SBLW043"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.gate.ex",
+      "id": "v2:92b9d29345f8292d9083461f830229179679ed2a76a04c452dfdb9f584c7e249",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI input/output path explicitly supplied by the invoking user (--report or --json); report content does not choose the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.gate.ex",
+      "id": "v2:e5411e9e752e3ca7811a666b06efec6c48e853fda125b16d695159f8309e0d2f",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI input/output path explicitly supplied by the invoking user (--report or --json); report content does not choose the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.gate.ex",
+      "id": "v2:3a45f896ccd23f6f8823f2339f98e3e3d8244125715e567b0a6f58841b9a88f5",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI input/output path explicitly supplied by the invoking user (--report or --json); report content does not choose the destination.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.html.ex",
+      "id": "v2:1ef5df808145ded5264b61a4f94895d0e43d48a39fbd938cfc3ff52feaa100d6",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI explicitly selects report/source/output paths; HTML output uses a random exclusive temporary sibling and atomic rename, with source checks in the exporter.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.html.ex",
+      "id": "v2:dbc22082c0c0a9e2a1ffd6ddeeaff68f910eff016ffc6bfcd2811c1208070e24",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI explicitly selects report/source/output paths; HTML output uses a random exclusive temporary sibling and atomic rename, with source checks in the exporter.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.html.ex",
+      "id": "v2:baf7ffe1ad356430f0833f6e463f6319462140ed9f2c6ceb34d07b7d5f2d1f20",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI explicitly selects report/source/output paths; HTML output uses a random exclusive temporary sibling and atomic rename, with source checks in the exporter.",
+      "rule_id": "SBLW019"
+    },
+    {
+      "evidence": {
+        "basis": "unresolved",
+        "confidence": "low",
+        "path_digest": null
+      },
+      "expires": null,
+      "file": "lib/mix/tasks/hering.html.ex",
+      "id": "v2:5b4f1294febeab3b2ddad77ffd56361a80cc7cacff7df80d73d4e9426ea219aa",
+      "owner": "chr1st0ph3rGG",
+      "reason": "CLI explicitly selects report/source/output paths; HTML output uses a random exclusive temporary sibling and atomic rename, with source checks in the exporter.",
+      "rule_id": "SBLW019"
+    }
+  ]
+}

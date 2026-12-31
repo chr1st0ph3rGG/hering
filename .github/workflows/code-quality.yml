@@ -49,15 +49,15 @@ jobs:
       - name: Scan Elixir library and Mix tasks
         id: sobelow_scan
         run: |
-          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --summary --format github --exit low
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --summary --format github --exit low
       - name: Print finding locations for review
         if: ${{ failure() && steps.sobelow_scan.outcome == 'failure' }}
         run: |
-          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --format flycheck
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --format flycheck
       - name: Generate review candidates (not applied)
         if: ${{ failure() && steps.sobelow_scan.outcome == 'failure' }}
         run: |
-          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --format json-v2 \
+          "$HOME/.mix/escripts/sobelow" --root . --no-router --include-mix-tasks --include-scripts --private --strict --baseline .sobelow-baseline.json --format json-v2 \
             --out .sobelow-proposed-findings.json \
             --write-baseline .sobelow-proposed-baseline.json --baseline-owner chr1st0ph3rGG \
             --baseline-reason "Candidate only; individual review required"

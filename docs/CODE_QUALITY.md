@@ -7,14 +7,17 @@ and can be started manually. No analysis tool is a Hering package dependency.
 | Workflow | Scope | Initial policy |
 | --- | --- | --- |
 | Code quality / Credo | Production Elixir (`lib/**/*.ex` and `mix.exs`) | Strict findings are visible as a failed check. |
-| Code quality / Sobelow | Elixir library, Mix tasks and scripts | Findings at any confidence or partial scans fail the check. No Phoenix router is assumed. |
+| Code quality / Sobelow | Elixir library, Mix tasks and scripts | New or changed findings at any confidence and partial scans fail the check. Reviewed individual occurrences are recorded in the v2 baseline. No Phoenix router is assumed. |
 | Dialyzer | Compiled production Hering BEAMs | Type discrepancies fail the check; library PLT is built separately. |
 | CodeQL | Python and GitHub Actions | Findings appear in GitHub Code scanning; workflow status indicates analysis execution, not absence of findings. |
 
 The initial checks are **not added to the required branch or release gates**.
-Review the first results before deciding which findings require changes or
-which checks should become mandatory. Do not silently suppress findings or
-rewrite AST code just to satisfy a complexity metric. Credo excludes tests by
+Review each new or changed finding before accepting it or deciding which
+checks should become mandatory. Sobelow's owner-approved v2 review baseline
+records each accepted occurrence, its evidence, owner and contextual reason;
+no whole rule, file or confidence level is ignored. Never regenerate or
+apply the baseline automatically. Do not rewrite AST code just to satisfy a
+complexity metric. Credo excludes tests by
 scope, not by individual finding; deliberate negative fixtures remain covered
 by ordinary CI. The tools do not replace the oracle or semantic differential
 tests, and a passing run does not prove correctness or security.

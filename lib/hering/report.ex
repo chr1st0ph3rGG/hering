@@ -1073,28 +1073,23 @@ defmodule Hering.Report do
   end
 
   defp verify_file_hash(root, rel, expected_sha) do
-    abs = Path.join(root, rel)
+    case Hering.SourcePath.read_regular(root, rel) do
+      {:ok, content} ->
+        actual = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
 
-    case File.lstat(abs) do
-      {:ok, %{type: :symlink}} ->
-        {:error, {:symlink_source, rel}}
-
-      {:ok, %{type: :regular}} ->
-        case File.read(abs) do
-          {:ok, content} ->
-            actual = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
-
-            if actual == expected_sha do
-              :ok
-            else
-              {:error, {:source_hash_mismatch, rel, expected_sha, actual}}
-            end
-
-          {:error, reason} ->
-            {:error, {:read_failed, rel, reason}}
+        if actual == expected_sha do
+          :ok
+        else
+          {:error, {:source_hash_mismatch, rel, expected_sha, actual}}
         end
 
-      {:ok, _other} ->
+      {:error, {:symlink_source, _path}} = error ->
+        error
+
+      {:error, {:invalid_root, _reason}} = error ->
+        error
+
+      {:error, :not_regular_file} ->
         {:error, {:not_regular_file, rel}}
 
       {:error, :enoent} ->
@@ -1121,9 +1116,12 @@ defmodule Hering.Report do
   defp scan_dir(root, rel_dir, extensions, exclusions) do
     abs = Path.join(root, rel_dir)
 
-    case File.lstat(abs) do
-      {:ok, %{type: :symlink}} ->
-        {:error, {:symlink_source, rel_dir}}
+    case Hering.SourcePath.lstat(root, rel_dir) do
+      {:error, {:symlink_source, _path}} = error ->
+        error
+
+      {:error, {:invalid_root, _reason}} = error ->
+        error
 
       {:ok, %{type: :directory}} ->
         case File.ls(abs) do
