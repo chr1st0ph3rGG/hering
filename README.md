@@ -8,6 +8,11 @@
 
 [![CI](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fline.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
+[![Statement coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fstatement.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
+[![Function coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Ffunction.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
+[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fbranch.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
+[![Condition coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fchr1st0ph3rgg.github.io%2Fhering%2Fmain%2F1.20-28%2Fbadges%2Fcondition.json)](https://chr1st0ph3rgg.github.io/hering/main/1.20-28/)
 
 Best-effort source-level coverage for Elixir: line, statement, function-clause,
 branch and condition coverage, with observed hit counts for instrumented sites
