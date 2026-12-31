@@ -14,13 +14,16 @@ defmodule Hering.Execution.Worker do
       function, branch and condition sites and hits unchanged.
 
   The worker owns Hering instrumentation state and the controller reads the
-  reference `:cover` data; the combined staged report is published atomically
-  with `File.rename/2` to `cover/hering.json` only after normal worker
-  completion and independent report validation. Timeouts, worker crashes,
-  instrumentation/compilation failures, missing reference data, differing
-  test results or interrupted runs leave no newly published report (and never
-  a stale previous report); identical failing test suites still publish the
-  report and preserve the worker's nonzero exit status.
+  reference `:cover` data; both runs bind their measurements to the same
+  canonical source manifest (`files` path/SHA-256 entries), and the controller
+  rejects source-manifest mismatches before publication. The combined staged
+  report is published atomically with `File.rename/2` to `cover/hering.json`
+  only after normal worker completion and independent report validation.
+  Timeouts, worker crashes, instrumentation/compilation failures, missing
+  reference data, differing test results, source-manifest mismatches or
+  interrupted runs leave no newly published report (and never a stale previous
+  report); identical failing test suites still publish the report and preserve
+  the worker's nonzero exit status.
 
   A bounded timeout can be configured with `HERING_WORKER_TIMEOUT_MS`
   (default: `#{900_000}` ms). The worker path refuses to recurse into another
@@ -39,6 +42,8 @@ defmodule Hering.Execution.Worker do
   @suite_result_env "HERING_SUITE_RESULT_PATH"
   @suite_seed_env "HERING_TEST_SEED"
   @baseline_result_env "HERING_BASELINE_RESULT_PATH"
+  @reference_sources_file "reference_sources.json"
+  @reference_sources_initial_file "reference_sources.initial.json"
   @default_timeout_ms 900_000
   @timeout_exit_status 124
   @conflict_exit_status 75
@@ -90,6 +95,7 @@ defmodule Hering.Execution.Worker do
         baseline_result = Path.join(stage_dir, "baseline_result.json")
         worker_result = Path.join(stage_dir, "worker_result.json")
         line_sites_file = Path.join(stage_dir, "line_sites.json")
+        reference_sources = Path.join(stage_dir, @reference_sources_file)
         {shared_args, seed} = shared_suite_args(args)
 
         controller_start =
@@ -141,13 +147,19 @@ defmodule Hering.Execution.Worker do
 
           with {:ok, baseline_status} <-
                  spawn_baseline(baseline_args, root, baseline_env),
-               :ok <- validate_baseline_run(baseline_status, baseline_result, coverdata),
+               :ok <-
+                 validate_baseline_run(
+                   baseline_status,
+                   baseline_result,
+                   coverdata,
+                   reference_sources
+                 ),
                {:ok, line_sites} <-
                  Hering.LineCoverage.Reference.sites(coverdata, root, baseline_build_dir),
                :ok <- write_line_sites(line_sites_file, line_sites),
                {:ok, exit_status} <-
                  spawn_worker(shared_args, root, worker_env) do
-            finish_controller(exit_status, run_id, stage_dir, final_report)
+            finish_controller(exit_status, run_id, stage_dir, final_report, root)
           else
             {:timeout, elapsed_ms} ->
               IO.puts(
@@ -156,6 +168,14 @@ defmodule Hering.Execution.Worker do
               )
 
               @timeout_exit_status
+
+            {:error, {:baseline_failed, _status, {:missing_reference_source_manifest, _path}}} ->
+              IO.puts(
+                :stderr,
+                "Hering reference source manifest is unavailable; no report published"
+              )
+
+              1
 
             {:error, {:baseline_failed, status, reason}} ->
               IO.puts(:stderr, "Hering isolated reference run failed: #{inspect(reason)}")
@@ -216,6 +236,66 @@ defmodule Hering.Execution.Worker do
     :ok
   end
 
+  @doc false
+  def prepare_reference_source_manifest! do
+    case System.get_env(@stage_env) do
+      stage_dir when is_binary(stage_dir) ->
+        path = Path.join(stage_dir, @reference_sources_initial_file)
+
+        case Hering.MixAdapter.source_manifest() do
+          {:ok, manifest} ->
+            case write_manifest(path, manifest) do
+              :ok ->
+                :ok
+
+              {:error, reason} ->
+                Mix.raise(
+                  "Hering reference source manifest could not be written: #{inspect(reason)}; no report published"
+                )
+            end
+
+          {:error, reason} ->
+            Mix.raise(
+              "Hering reference source manifest is unavailable: #{inspect(reason)}; no report published"
+            )
+        end
+
+      _other ->
+        :ok
+    end
+  end
+
+  @doc false
+  def finish_reference_source_manifest! do
+    case System.get_env(@stage_env) do
+      stage_dir when is_binary(stage_dir) ->
+        initial_path = Path.join(stage_dir, @reference_sources_initial_file)
+        final_path = Path.join(stage_dir, @reference_sources_file)
+
+        with {:ok, initial} <- read_manifest(initial_path),
+             {:ok, current} <- Hering.MixAdapter.source_manifest() do
+          if initial == current do
+            File.rename!(initial_path, final_path)
+            :ok
+          else
+            File.rm(initial_path)
+
+            Mix.raise(
+              "Hering source manifest changed during the reference run; no report published"
+            )
+          end
+        else
+          {:error, reason} ->
+            Mix.raise(
+              "Hering reference source manifest check failed: #{inspect(reason)}; no report published"
+            )
+        end
+
+      _other ->
+        :ok
+    end
+  end
+
   @doc """
   Runs inside the disposable worker BEAM.
   """
@@ -274,6 +354,7 @@ defmodule Hering.Execution.Worker do
         # processes or nested Mix commands.
         System.delete_env("MIX_BUILD_PATH")
         System.delete_env(@original_build_env)
+        ensure_reference_source_manifest!(stage_dir, state.files)
 
         test_outcome =
           try do
@@ -351,26 +432,27 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp finish_controller(exit_status, run_id, stage_dir, final_report) do
+  defp finish_controller(exit_status, run_id, stage_dir, final_report, root) do
     status = read_status(stage_dir)
 
     case status do
       %{"run_id" => ^run_id, "state" => "report_ready"} ->
         staged_report = Path.join(stage_dir, "hering.json")
 
-        if valid_staged_report?(staged_report) do
-          case File.rename(staged_report, final_report) do
-            :ok ->
-              Mix.shell().info("Hering coverage report: cover/hering.json")
-              normalize_exit_status(exit_status)
+        case read_valid_staged_report(staged_report) do
+          {:ok, report} ->
+            publish_staged_report(
+              exit_status,
+              staged_report,
+              final_report,
+              report,
+              stage_dir,
+              root
+            )
 
-            {:error, reason} ->
-              IO.puts(:stderr, "Hering worker could not publish report: #{inspect(reason)}")
-              error_status(exit_status)
-          end
-        else
-          IO.puts(:stderr, "Hering worker staged report failed validation; no report published")
-          error_status(exit_status)
+          :error ->
+            IO.puts(:stderr, "Hering worker staged report failed validation; no report published")
+            error_status(exit_status)
         end
 
       %{"run_id" => ^run_id, "state" => "error", "error" => error} ->
@@ -384,6 +466,102 @@ defmodule Hering.Execution.Worker do
         )
 
         error_status(exit_status)
+    end
+  end
+
+  defp publish_staged_report(
+         exit_status,
+         staged_report,
+         final_report,
+         report,
+         stage_dir,
+         root
+       ) do
+    with :ok <- verify_reference_source_manifest(stage_dir, report["files"]),
+         :ok <- verify_report_sources(report, root) do
+      case File.rename(staged_report, final_report) do
+        :ok ->
+          Mix.shell().info("Hering coverage report: cover/hering.json")
+          normalize_exit_status(exit_status)
+
+        {:error, reason} ->
+          IO.puts(:stderr, "Hering worker could not publish report: #{inspect(reason)}")
+          error_status(exit_status)
+      end
+    else
+      {:error, :source_manifest_mismatch} ->
+        IO.puts(
+          :stderr,
+          "Hering reference and worker source manifests differ; no report published"
+        )
+
+        error_status(exit_status)
+
+      {:error, {:source_manifest_unavailable, reason}} ->
+        IO.puts(
+          :stderr,
+          "Hering reference source manifest is unavailable (#{inspect(reason)}); no report published"
+        )
+
+        error_status(exit_status)
+
+      {:error, {:source_verification_failed, reason}} ->
+        IO.puts(
+          :stderr,
+          "Hering source manifest verification failed (#{inspect(reason)}); no report published"
+        )
+
+        error_status(exit_status)
+    end
+  end
+
+  defp verify_reference_source_manifest(stage_dir, files) do
+    case read_manifest(Path.join(stage_dir, @reference_sources_file)) do
+      {:ok, manifest} ->
+        if manifest == files, do: :ok, else: {:error, :source_manifest_mismatch}
+
+      {:error, reason} ->
+        {:error, {:source_manifest_unavailable, reason}}
+    end
+  end
+
+  defp verify_report_sources(report, root) do
+    case Hering.Report.verify_sources(report, root) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:source_verification_failed, reason}}
+    end
+  end
+
+  defp ensure_reference_source_manifest!(stage_dir, files) do
+    case read_manifest(Path.join(stage_dir, @reference_sources_file)) do
+      {:ok, manifest} ->
+        if manifest == files do
+          :ok
+        else
+          Mix.raise("Hering reference and worker source manifests differ; no report published")
+        end
+
+      {:error, _reason} ->
+        Mix.raise("Hering reference source manifest is unavailable; no report published")
+    end
+  end
+
+  defp write_manifest(path, manifest) do
+    tmp = path <> ".tmp"
+
+    try do
+      File.write!(tmp, JSON.encode!(manifest) <> "\n")
+      File.rename!(tmp, path)
+      :ok
+    rescue
+      exception -> {:error, {:manifest_write_failed, Exception.message(exception)}}
+    end
+  end
+
+  defp read_manifest(path) do
+    case read_json_file(path) do
+      manifest when is_list(manifest) -> {:ok, manifest}
+      _other -> {:error, {:manifest_unavailable, path}}
     end
   end
 
@@ -426,17 +604,18 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp valid_staged_report?(path) do
+  defp read_valid_staged_report(path) do
     with true <- File.regular?(path),
          {:ok, body} <- File.read(path),
          {:ok, report} <- decode_json(body) do
-      _canonical = Hering.Report.validate!(report)
-      true
+      try do
+        {:ok, Hering.Report.validate!(report)}
+      rescue
+        ArgumentError -> :error
+      end
     else
-      _ -> false
+      _ -> :error
     end
-  rescue
-    ArgumentError -> false
   end
 
   defp decode_json(body) do
@@ -546,13 +725,16 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp validate_baseline_run(status, result_path, coverdata) do
+  defp validate_baseline_run(status, result_path, coverdata, manifest_path) do
     cond do
       not File.regular?(result_path) ->
         {:error, {:baseline_failed, status, {:missing_baseline_result, result_path}}}
 
       not File.regular?(coverdata) ->
         {:error, {:baseline_failed, status, {:missing_baseline_coverdata, coverdata}}}
+
+      not File.regular?(manifest_path) ->
+        {:error, {:baseline_failed, status, {:missing_reference_source_manifest, manifest_path}}}
 
       true ->
         :ok

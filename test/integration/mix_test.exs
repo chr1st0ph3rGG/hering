@@ -162,6 +162,35 @@ defmodule Hering.MixIntegrationTest do
     )
   end
 
+  defp wait_for_path(task, pattern, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_wait_for_path(task, pattern, deadline)
+  end
+
+  defp do_wait_for_path(task, pattern, deadline) do
+    case Path.wildcard(pattern, match_dot: true) do
+      [path | _] ->
+        path
+
+      [] ->
+        case Task.yield(task, 0) do
+          nil ->
+            if System.monotonic_time(:millisecond) >= deadline do
+              flunk("timed out waiting for #{pattern}")
+            else
+              Process.sleep(5)
+              do_wait_for_path(task, pattern, deadline)
+            end
+
+          {:ok, {output, status}} ->
+            flunk("mix hering exited with status #{status} before #{pattern}: #{output}")
+
+          {:exit, reason} ->
+            flunk("mix hering exited before #{pattern}: #{inspect(reason)}")
+        end
+    end
+  end
+
   defp expected_function_sites do
     [
       {"counter.ex", 2, 3, 2},
@@ -390,6 +419,104 @@ defmodule Hering.MixIntegrationTest do
 
     assert status != 0
     assert output =~ "test results differ"
+    refute File.exists?(Path.join(dir, "cover/hering.json"))
+  end
+
+  test "source modification during the reference run publishes no combined report" do
+    dir = new_project("separate_source_mismatch")
+    counter_path = Path.join(dir, "lib/hering_demo/counter.ex")
+    original_counter = File.read!(counter_path)
+    modified_counter = "# modified between isolated runs\n" <> original_counter
+
+    write!(dir, "test/source_mutation_test.exs", """
+    defmodule HeringDemo.SourceMutationTest do
+      use ExUnit.Case, async: false
+
+      test "persists a source modification during the reference run" do
+        marker = Path.join(File.cwd!(), "source_mutated.marker")
+
+        unless File.exists?(marker) do
+          File.write!(marker, "mutated")
+
+          File.write!(
+            Path.join(File.cwd!(), "lib/hering_demo/counter.ex"),
+            #{inspect(modified_counter)}
+          )
+        end
+
+        assert HeringDemo.Counter.classify(1) == :positive
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+
+    assert status != 0, output
+    assert output =~ "source manifest"
+    refute File.exists?(Path.join(dir, "cover/hering.json"))
+  end
+
+  test "source modification between the reference and worker runs publishes no combined report" do
+    dir = new_project("separate_between_runs_source_mismatch")
+    counter_path = Path.join(dir, "lib/hering_demo/counter.ex")
+    modified_counter = "# modified between isolated runs\n" <> File.read!(counter_path)
+
+    task = Task.async(fn -> mix(dir, ["hering"], env: [{"MIX_ENV", "test"}]) end)
+
+    reference_manifest =
+      wait_for_path(
+        task,
+        Path.join(dir, "cover/.hering-stage-*/reference_sources.json"),
+        30_000
+      )
+
+    assert File.regular?(reference_manifest)
+    File.write!(counter_path, modified_counter)
+
+    {output, status} = Task.await(task, 120_000)
+
+    assert status != 0, output
+    assert output =~ "reference and worker source manifests differ"
+    refute File.exists?(Path.join(dir, "cover/hering.json"))
+  end
+
+  test "source modification during the worker run publishes no combined report" do
+    dir = new_project("separate_worker_source_mismatch")
+    counter_path = Path.join(dir, "lib/hering_demo/counter.ex")
+    original_counter = File.read!(counter_path)
+    modified_counter = "# modified during the worker run\n" <> original_counter
+
+    write!(dir, "test/worker_source_mutation_test.exs", """
+    defmodule HeringDemo.WorkerSourceMutationTest do
+      use ExUnit.Case, async: false
+
+      test "persists a source modification during the worker run" do
+        counter_file = Path.join(File.cwd!(), "stream_run_counter.txt")
+
+        run_number =
+          case File.read(counter_file) do
+            {:ok, value} -> value |> String.trim() |> String.to_integer() |> Kernel.+(1)
+            _ -> 1
+          end
+
+        File.write!(counter_file, Integer.to_string(run_number))
+
+        if run_number == 2 do
+          File.write!(
+            Path.join(File.cwd!(), "lib/hering_demo/counter.ex"),
+            #{inspect(modified_counter)}
+          )
+        end
+
+        assert HeringDemo.Counter.classify(1) == :positive
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+
+    assert status != 0, output
+    assert output =~ "source manifest"
     refute File.exists?(Path.join(dir, "cover/hering.json"))
   end
 

@@ -475,8 +475,15 @@ the unmodified project using the original built-in Mix `:cover` tool
 test selection/options with the same explicit seed in its own isolated build,
 and its statement/function/branch/condition inventories and hits are unchanged.
 A combined report is published only if the baseline and worker test result sets
-(test identities and outcomes) are identical; differing results fail the run
-with no report. Exported coverdata is analyzed through OTP `:cover` line
+(test identities and outcomes) are identical and the canonical source manifest
+is unchanged across both runs; differing results or a persistent source
+modification fail the run with no report. The reference run records its source
+manifest before and after its test execution, the worker compares its own
+manifest with that reference manifest, and the controller rechecks the staged
+worker report against the reference manifest and current project sources before
+publication. This binds the two measurements to the same behavior; it keeps the
+existing supported Elixir source scope and build-freshness limitations and is
+not a reproducible-build or atomic-build claim. Exported coverdata is analyzed through OTP `:cover` line
 counts and mapped to project-relative files; mapping errors or malformed cover
 data fail closed. Line sites are scoped to the report's Elixir source manifest;
 `:cover`-measured Erlang (`src/*.erl`) or external modules outside that
