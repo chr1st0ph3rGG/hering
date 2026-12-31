@@ -28,7 +28,7 @@ jobs:
           mix escript.install hex credo 1.7.19 --force
       - name: Analyze production Elixir code
         run: |
-          "$HOME/.mix/escripts/credo" suggest --strict --files-included 'lib/**/*.ex' --files-included 'mix.exs'
+          "$HOME/.mix/escripts/credo" suggest --strict
 
   sobelow:
     name: Sobelow
