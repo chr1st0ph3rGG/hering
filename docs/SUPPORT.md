@@ -457,6 +457,17 @@ and paths always come from the original source bytes; dependency sources under
 compiled uninstrumented so injected calls are valid. Clean repeated builds
 yield the same source inventory.
 
+Backend-specific line completeness: the isolated reference line metric is
+`complete` only when reference evidence validates and every report manifest
+file/module is accounted for by the reference module mapping (plus matching
+source manifest and normal isolated run completion). Missing/unverifiable
+accounting fails closed with no report. Hering AST `unsupported`/`excluded`
+entries and live Hering writers affect only statement/function/branch/
+condition (and legacy statement-derived line); they do not downgrade the
+already finalized reference line metric. The in-process adapter/session keep
+legacy all-metric active-writer downgrade and statement-derived line
+completeness.
+
 Lifecycle combinations without a supported compiler integration are rejected
 conservatively (no approximation): umbrella projects, non-standard
 `:compilers`, and custom `:parser_options` in `elixirc_options` fail

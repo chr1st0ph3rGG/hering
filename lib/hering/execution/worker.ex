@@ -45,6 +45,7 @@ defmodule Hering.Execution.Worker do
   @baseline_result_env "HERING_BASELINE_RESULT_PATH"
   @reference_sources_file "reference_sources.json"
   @reference_sources_initial_file "reference_sources.initial.json"
+  @reference_line_file "reference_line.json"
   @default_timeout_ms 900_000
   @default_suite_exit_status 2
   @timeout_exit_status 124
@@ -96,7 +97,7 @@ defmodule Hering.Execution.Worker do
         coverdata = Path.join([root, "cover", baseline_name <> ".coverdata"])
         baseline_result = Path.join(stage_dir, "baseline_result.json")
         worker_result = Path.join(stage_dir, "worker_result.json")
-        line_sites_file = Path.join(stage_dir, "line_sites.json")
+        reference_line_file = Path.join(stage_dir, @reference_line_file)
         reference_sources = Path.join(stage_dir, @reference_sources_file)
         {shared_args, seed} = shared_suite_args(args)
         suite_exit_expectation = suite_exit_expectation(args)
@@ -158,9 +159,13 @@ defmodule Hering.Execution.Worker do
                    reference_sources,
                    suite_exit_expectation
                  ),
-               {:ok, line_sites} <-
-                 Hering.LineCoverage.Reference.sites(coverdata, root, baseline_build_dir),
-               :ok <- write_line_sites(line_sites_file, line_sites),
+               {:ok, reference_line} <-
+                 Hering.LineCoverage.Reference.evidence(
+                   coverdata,
+                   root,
+                   baseline_build_dir
+                 ),
+               :ok <- write_reference_line(reference_line_file, reference_line),
                {:ok, exit_status} <-
                  spawn_worker(shared_args, root, worker_env) do
             finish_controller(
@@ -382,12 +387,14 @@ defmodule Hering.Execution.Worker do
 
         finish_result =
           try do
-            {line_sites, instrumentation} = reference_line_data(stage_dir, state.files)
+            {line_sites, instrumentation, line_completeness} =
+              reference_line_data(stage_dir, state)
 
             Hering.MixAdapter.finish_project(state,
               output: stage_dir,
               announce: false,
               line_sites: line_sites,
+              line_completeness: line_completeness,
               instrumentation: instrumentation
             )
           rescue
@@ -850,15 +857,15 @@ defmodule Hering.Execution.Worker do
     Enum.count(tests, &(is_map(&1) and &1["outcome"] == outcome))
   end
 
-  defp write_line_sites(path, line_sites) do
+  defp write_reference_line(path, reference_line) do
     tmp = path <> ".tmp"
 
     try do
-      File.write!(tmp, JSON.encode!(line_sites) <> "\n")
+      File.write!(tmp, JSON.encode!(reference_line) <> "\n")
       File.rename!(tmp, path)
       :ok
     rescue
-      exception -> {:error, {:line_sites_write_failed, Exception.message(exception)}}
+      exception -> {:error, {:reference_line_write_failed, Exception.message(exception)}}
     end
   end
 
@@ -904,20 +911,39 @@ defmodule Hering.Execution.Worker do
     end)
   end
 
-  defp reference_line_data(stage_dir, files) do
-    line_sites = read_json_file(Path.join(stage_dir, "line_sites.json"))
+  defp reference_line_data(stage_dir, state) do
+    files = state.files
+    manifest_modules = Map.get(state, :manifest_modules, %{})
 
-    if is_list(line_sites) do
-      # The canonical report source manifest is the project's Elixir source
-      # scope. A baseline Mix :cover run may also instrument Erlang modules in
-      # `src/`; those are outside Hering's declared report scope and are not
-      # silently added to the manifest. Line sites for every report file are
-      # the original :cover counters unchanged.
-      allowed = MapSet.new(Enum.map(files, & &1["path"]))
-      scoped_sites = Enum.filter(line_sites, &MapSet.member?(allowed, &1["file"]))
-      {scoped_sites, Hering.Report.instrumentation_identity(:separate_cover_reference)}
-    else
-      Mix.raise("Hering reference line data is unavailable; no report published")
+    case read_json_file(Path.join(stage_dir, @reference_line_file)) do
+      %{"sites" => line_sites, "modules" => reference_modules}
+      when is_list(line_sites) and is_map(reference_modules) ->
+        case Hering.LineCoverage.Reference.validate_manifest(
+               files,
+               manifest_modules,
+               reference_modules
+             ) do
+          :ok ->
+            # The canonical report source manifest is the project's Elixir
+            # source scope. A baseline Mix :cover run may also instrument
+            # Erlang modules in `src/`; those are outside Hering's declared
+            # report scope and are not silently added to the manifest. Line
+            # sites for every report file are the original :cover counters
+            # unchanged.
+            allowed = MapSet.new(Enum.map(files, & &1["path"]))
+            scoped_sites = Enum.filter(line_sites, &MapSet.member?(allowed, &1["file"]))
+
+            {scoped_sites, Hering.Report.instrumentation_identity(:separate_cover_reference),
+             "complete"}
+
+          {:error, reason} ->
+            Mix.raise(
+              "Hering reference line evidence does not account for the report manifest: #{inspect(reason)}; no report published"
+            )
+        end
+
+      _other ->
+        Mix.raise("Hering reference line evidence is unavailable; no report published")
     end
   end
 

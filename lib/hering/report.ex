@@ -368,8 +368,11 @@ defmodule Hering.Report do
 
   Applies finalized `snapshot` counts to all sites (deriving line sites from
   statement hits), builds the canonical report, attaches optional provenance,
-  preserves an optional `result`, and marks all metrics `incomplete` with the
-  quiescence stderr notice when `active_writers` is non-empty.
+  preserves an optional `result`, and marks metrics `incomplete` with the
+  quiescence stderr notice when `active_writers` is non-empty. With `line_sites`
+  supplied (separate reference line backend), only statement/function/branch/
+  condition are downgraded; legacy finalization marks all five metrics
+  incomplete.
   """
   @spec finalize(
           [map()],
@@ -439,21 +442,30 @@ defmodule Hering.Report do
         :error -> report
       end
 
-    mark_active_writers(report, Keyword.get(opts, :active_writers, []))
+    mark_active_writers(
+      report,
+      Keyword.get(opts, :active_writers, []),
+      is_list(Keyword.get(opts, :line_sites))
+    )
   end
 
-  defp mark_active_writers(report, []), do: report
+  defp mark_active_writers(report, [], _line_from_reference?), do: report
 
-  defp mark_active_writers(report, pids) when is_list(pids) do
+  defp mark_active_writers(report, pids, line_from_reference?) when is_list(pids) do
     IO.puts(
       :stderr,
       "Hering evidence marked incomplete: #{length(pids)} active writer process(es) may still record hits after finalization"
     )
 
+    metrics =
+      if line_from_reference? do
+        ~w(statement function branch condition)
+      else
+        ~w(line statement function branch condition)
+      end
+
     completeness =
-      Map.new(~w(line statement function branch condition), fn metric ->
-        {metric, "incomplete"}
-      end)
+      Map.merge(report["completeness"], Map.new(metrics, fn metric -> {metric, "incomplete"} end))
 
     Map.put(report, "completeness", completeness)
   end

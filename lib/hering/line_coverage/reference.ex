@@ -7,21 +7,101 @@ defmodule Hering.LineCoverage.Reference do
 
   alias Hering.Site
 
-  @spec sites(Path.t(), Path.t(), Path.t()) :: {:ok, [map()]} | {:error, term()}
-  def sites(coverdata, root, build_dir) do
+  @spec evidence(Path.t(), Path.t(), Path.t()) :: {:ok, map()} | {:error, term()}
+  def evidence(coverdata, root, build_dir) do
     with :ok <- ensure_file(coverdata),
          :ok <- start_cover() do
       try do
         with :ok <- import_coverdata(coverdata),
              modules = :cover.imported_modules(),
              {:ok, index} <- beam_index(root, build_dir),
-             {:ok, lines} <- collect(modules, index, %{}) do
-          {:ok, build_sites(lines)}
+             {:ok, collected} <- collect(modules, index, %{lines: %{}, modules: %{}}) do
+          {:ok,
+           %{
+             "sites" => build_sites(collected.lines),
+             "modules" => collected.modules
+           }}
         end
       after
         stop_cover()
       end
     end
+  end
+
+  @spec sites(Path.t(), Path.t(), Path.t()) :: {:ok, [map()]} | {:error, term()}
+  def sites(coverdata, root, build_dir) do
+    with {:ok, evidence} <- evidence(coverdata, root, build_dir) do
+      {:ok, evidence["sites"]}
+    end
+  end
+
+  @doc false
+  @spec validate_manifest([map()], %{String.t() => String.t()}, %{String.t() => String.t()}) ::
+          :ok | {:error, term()}
+  def validate_manifest(files, expected_modules, reference_modules)
+      when is_list(files) and is_map(expected_modules) and is_map(reference_modules) do
+    paths =
+      files
+      |> Enum.map(fn
+        %{"path" => path} when is_binary(path) -> path
+        _other -> :error
+      end)
+      |> Enum.uniq()
+
+    expected =
+      Enum.reduce_while(expected_modules, {:ok, %{}}, fn
+        {module, file}, {:ok, acc} when is_binary(module) and is_binary(file) ->
+          {:cont, {:ok, Map.put(acc, module, file)}}
+
+        _other, _acc ->
+          {:halt, {:error, :invalid_manifest}}
+      end)
+
+    cond do
+      :error in paths ->
+        {:error, :invalid_manifest}
+
+      true ->
+        case expected do
+          {:ok, expected} ->
+            with :ok <- validate_manifest_files(paths, expected),
+                 :ok <- validate_reference_modules(expected, reference_modules) do
+              :ok
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+    end
+  end
+
+  def validate_manifest(_files, _expected_modules, _reference_modules),
+    do: {:error, :invalid_manifest}
+
+  defp validate_manifest_files(paths, expected) do
+    case Enum.find(paths, fn path ->
+           not Enum.any?(expected, fn {_module, file} -> file == path end)
+         end) do
+      nil -> :ok
+      path -> {:error, {:missing_reference_file, path}}
+    end
+  end
+
+  defp validate_reference_modules(expected, reference_modules) do
+    expected
+    |> Enum.sort_by(fn {module, _file} -> module end)
+    |> Enum.find_value(:ok, fn {module, expected_file} ->
+      case Map.fetch(reference_modules, module) do
+        {:ok, ^expected_file} ->
+          nil
+
+        {:ok, actual_file} ->
+          {:error, {:reference_module_file_mismatch, module, expected_file, actual_file}}
+
+        :error ->
+          {:error, {:missing_reference_module, module}}
+      end
+    end)
   end
 
   defp ensure_file(path) do
@@ -108,12 +188,14 @@ defmodule Hering.LineCoverage.Reference do
          {:ok, calls} <- analyse_calls(module),
          {:ok, coverage} <- analyse_coverage(module),
          :ok <- validate_module(module, calls, coverage) do
-      merged =
-        Map.update(acc, file, calls, fn existing ->
+      lines =
+        Map.update(acc.lines, file, calls, fn existing ->
           Map.merge(existing, calls, fn _line, a, b -> a + b end)
         end)
 
-      collect(rest, index, merged)
+      modules = Map.put(acc.modules, Atom.to_string(module), file)
+
+      collect(rest, index, %{lines: lines, modules: modules})
     else
       {:error, reason} -> {:error, reason}
     end
