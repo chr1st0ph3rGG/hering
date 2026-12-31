@@ -567,6 +567,49 @@ class SummarizeTests(unittest.TestCase):
             self.run_record("hering", duration=4.0, rss=2000),
         ]
 
+    def test_line_parity_summary_tracks_every_repetition_and_never_hides_failure(self):
+        runs = self.ok_runs()
+        second = [dict(r, repetition=1, duration_seconds=r["duration_seconds"] + 1.0) for r in runs]
+        passing = {
+            "verdict": "pass",
+            "native": {"covered": 1, "total": 2, "percent": 50.0},
+            "hering": {"covered": 1, "total": 2, "percent": 50.0},
+            "native_only": [],
+            "hering_only": [],
+            "covered_uncovered_disagreements": [],
+            "hit_count_disagreements": [],
+            "errors": [],
+            "reasons": [],
+            "checks": {"test_events_equal": True},
+        }
+        for record in runs + second:
+            if record["mode"] == "native":
+                record["full_line_parity"] = dict(passing)
+        summary = compare.summarize(runs + second)
+        target = summary["targets"][0]
+        line_parity = target["line_parity"]
+        self.assertTrue(line_parity["all_passed"])
+        self.assertEqual(line_parity["verdict"], "pass")
+        self.assertEqual([r["repetition"] for r in line_parity["repetitions"]], [0, 1])
+        self.assertEqual(line_parity["counts"], {"pass": 2})
+
+        failing = [
+            dict(record, full_line_parity=dict(passing, verdict="fail", hit_count_disagreements=[{"file": "lib/a.ex", "line": 3, "native_hits": 1, "hering_hits": 2}]))
+            if record["mode"] == "native" else dict(record)
+            for record in runs + second
+        ]
+        for record in failing:
+            if record["mode"] == "native" and record["repetition"] == 1:
+                record["full_line_parity"] = dict(passing, verdict="inconclusive")
+        summary_fail = compare.summarize(failing)
+        lp = summary_fail["targets"][0]["line_parity"]
+        self.assertFalse(lp["all_passed"])
+        self.assertEqual(lp["verdict"], "fail")
+        self.assertEqual(lp["counts"], {"fail": 1, "inconclusive": 1})
+        self.assertEqual(
+            lp["repetitions"][0]["hit_count_disagreements"][0]["hering_hits"], 2
+        )
+
     def test_comparable_runs_compute_ratios_and_retain_raw_runs(self):
         summary = compare.summarize(self.ok_runs())
         self.assertEqual(summary["schema_version"], 1)

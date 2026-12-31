@@ -194,6 +194,18 @@ in the result. An empty intersection is never parity; a verified truly empty
 inventory is `not_applicable`. Missing/malformed/unmapped oracle evidence or
 unequal/unknown test events cannot yield a passing verdict.
 
+Each repetition's native/Hering pair is evaluated by
+`compare.full_line_parity` (not runner exit code or the legacy common-line
+`compare_lines` summary) and the verdict is persisted raw as
+`full_line_parity.json` in both the native and Hering run directories and in
+`runs[].full_line_parity`. `summary.json` target entries carry `line_parity`
+with the overall verdict, `all_passed`, verdict counts, and one full verdict
+entry per repetition (`repetition`, `seed`, native/Hering covered/total/percent,
+native-only/Hering-only lines, covered/uncovered disagreements, exact
+hit-count disagreements, mapping/oracle errors and reasons). An unevaluated or
+inconclusive repetition remains `inconclusive` and can never be counted as
+passing.
+
 ### Native discrepancy classification
 
 Disagreements are not dismissed as noise. In the measured corpus every

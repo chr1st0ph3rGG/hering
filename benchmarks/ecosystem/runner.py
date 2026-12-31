@@ -913,6 +913,7 @@ def execute_case(ctx: TargetContext, mode: str, seed: int, workdir: Path) -> Dic
         "events_summary": None,
         "coverage": None,
         "native_comparison": None,
+        "full_line_parity": None,
         "_events": None,
     }
     case_dir = workdir
@@ -1110,6 +1111,29 @@ def _attach_native_comparisons(records: List[Dict[str, Any]], ctx: TargetContext
     raw_dir = Path(native["raw_dir"])
     _write_json(raw_dir / "native_comparison.json", comparison)
 
+    if hering is not None:
+        pair_parities = {native.get("test_parity"), hering.get("test_parity")}
+        if "mismatch" in pair_parities:
+            test_parity = "mismatch"
+        elif pair_parities == {"equal"}:
+            test_parity = "equal"
+        else:
+            test_parity = "unknown"
+        oracle_lookup = (
+            native_export
+            if isinstance(native_export, dict)
+            else {"files": None, "unavailable_reason": "native export unavailable"}
+        )
+        full_parity = compare_mod.full_line_parity(
+            oracle_lookup,
+            hering_report if isinstance(hering_report, dict) else {},
+            test_parity=test_parity,
+        )
+        native["full_line_parity"] = full_parity
+        hering["full_line_parity"] = full_parity
+        _write_json(raw_dir / "full_line_parity.json", full_parity)
+        _write_json(Path(hering["raw_dir"]) / "full_line_parity.json", full_parity)
+
 
 def _strip_internal(record: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in record.items() if not k.startswith("_")}
@@ -1146,6 +1170,7 @@ def _target_failed_records(
                 "events_summary": None,
                 "coverage": None,
                 "native_comparison": None,
+                "full_line_parity": None,
                 "detail": detail,
                 "setup_stage": stage,
             }
