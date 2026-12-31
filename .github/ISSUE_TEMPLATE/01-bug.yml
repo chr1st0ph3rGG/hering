@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Thanks for helping improve Hering. If the behavior is a documented instrumentation limitation rather than an incorrect result, use the **Coverage support request** instead.
+        Report security vulnerabilities [privately](https://github.com/chr1st0ph3rGG/hering/security/advisories/new), not in this public form.
         Remove secrets and private source code from logs and reports before submitting.
   - type: textarea
     id: actual
