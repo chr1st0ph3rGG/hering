@@ -7,6 +7,11 @@
 <p align="center">Independent source-level coverage for Elixir, built for humans and autonomous coding agents.</p>
 
 <p align="center">
+  <a href="https://hex.pm/packages/hering"><img alt="Hex.pm version" src="https://img.shields.io/hexpm/v/hering?label=Hex.pm&amp;style=flat-square&amp;color=7e57c2" /></a>
+  <a href="https://hex.pm/packages/hering"><img alt="Total Hex downloads" src="https://img.shields.io/hexpm/dt/hering?label=Downloads&amp;style=flat-square&amp;color=7e57c2" /></a>
+  <a href="https://hexdocs.pm/hering"><img alt="HexDocs" src="https://img.shields.io/badge/docs-HexDocs-7e57c2?style=flat-square" /></a>
+</p>
+<p align="center">
   <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/ci.yml?branch=main&amp;label=CI&amp;logo=github&amp;style=flat-square" /></a>
   <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/code-quality.yml"><img alt="Code quality" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/code-quality.yml?branch=main&amp;label=Code%20quality&amp;style=flat-square" /></a>
   <a href="https://github.com/chr1st0ph3rGG/hering/actions/workflows/dialyzer.yml"><img alt="Dialyzer" src="https://img.shields.io/github/actions/workflow/status/chr1st0ph3rGG/hering/dialyzer.yml?branch=main&amp;label=Dialyzer&amp;style=flat-square" /></a>
