@@ -60,7 +60,6 @@ jobs:
           test -s doc/index.html
           mix hex.build
           mix hex.build --unpack --output "$RUNNER_TEMP/hering-package"
-          mix hex.publish --dry-run
       - name: Smoke-test the unpacked Hex package
         run: |
           test -f "$RUNNER_TEMP/hering-package/priv/hering/report.html"
@@ -137,12 +136,13 @@ jobs:
           mix local.hex --force
           mix deps.get
           mix docs
-          mix hex.publish --dry-run
+          mix hex.build
       - name: Publish package and HexDocs
         env:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
         run: |
           test -n "$HEX_API_KEY"
+          mix hex.publish --dry-run --yes
           mix hex.publish --yes --wait
       - name: Create GitHub release and tag
         env:
