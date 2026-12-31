@@ -1,0 +1,41 @@
+name: Bug report
+description: Report incorrect behavior, a crash, a regression or an unexpected result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Hering. If the behavior is a documented instrumentation limitation rather than an incorrect result, use the **Coverage support request** instead.
+        Remove secrets and private source code from logs and reports before submitting.
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Describe the observable problem, including the affected command or component.
+      placeholder: "Running mix hering ... produces ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide the smallest example, commands, test seed or a link to a failing CI run. If a minimal reproduction is unavailable, describe what you have tried.
+      placeholder: "1. ...\n2. ..."
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Hering version or commit, Elixir/OTP versions (elixir --version), operating system and architecture, if relevant.
+      placeholder: "Hering 0.1.0, Elixir 1.20.5 / OTP 28, Linux x86_64"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Additional evidence
+      description: Relevant error output, report excerpts, screenshots, links or affected metric. Include only information you can share publicly.

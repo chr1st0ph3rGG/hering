@@ -1,0 +1,52 @@
+name: Coverage support request
+description: Request support for a currently unsupported Elixir construct or instrumentation context.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See the [support matrix](https://github.com/chr1st0ph3rGG/hering/blob/main/docs/SUPPORT.md) and [coverage specification](https://github.com/chr1st0ph3rGG/hering/blob/main/docs/SPEC.md).
+        A reported unsupported construct is not necessarily a defect. The goal is to extend reliable measurement without changing program behavior.
+  - type: textarea
+    id: construct
+    attributes:
+      label: Construct or context
+      description: Which Elixir construct, macro context or expression should Hering support?
+      placeholder: For example, with match decisions.
+    validations:
+      required: true
+  - type: dropdown
+    id: metrics
+    attributes:
+      label: Affected metrics
+      multiple: true
+      options:
+        - Line
+        - Statement
+        - Function clause
+        - Branch
+        - Condition
+        - Other / not sure
+  - type: textarea
+    id: example
+    attributes:
+      label: Example and current limitation
+      description: A small source/test example, the unsupported reason from the report, or a link to evidence. Omit private or sensitive code.
+      render: text
+  - type: textarea
+    id: expected
+    attributes:
+      label: Desired coverage behavior
+      description: Explain what should become measurable. If known, describe expected sites, outcomes and hit counts.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Hering version or commit, Elixir/OTP versions and operating system, if relevant.
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Additional context
+      description: Relevant semantic constraints, known edge cases, existing ADRs or related issues. Implementation details are optional.
