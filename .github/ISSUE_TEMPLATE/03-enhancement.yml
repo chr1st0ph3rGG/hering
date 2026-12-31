@@ -1,0 +1,28 @@
+name: Feature or improvement
+description: Suggest a new capability or improvement to Hering, its reports, CLI or development workflow.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What is missing or difficult today? Who would benefit from the improvement?
+    validations:
+      required: true
+  - type: textarea
+    id: desired
+    attributes:
+      label: Desired behavior
+      description: Describe the outcome you want, rather than a full implementation plan.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How would we know it works?
+      description: Optional examples, acceptance criteria or workflows that should work after the change.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional alternatives, screenshots, related issues or compatibility constraints.

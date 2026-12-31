@@ -1,0 +1,23 @@
+name: Documentation improvement
+description: Report unclear, missing or incorrect documentation, help text or examples.
+labels: [documentation]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Where?
+      description: Link to the page, file, section, CLI help or example.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What needs improvement?
+      description: Describe what is missing, misleading or difficult to understand.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: Optional proposed wording, example or explanation.
