@@ -108,6 +108,42 @@ class ManifestTests(unittest.TestCase):
                 runner.build_plan(manifest, "core", 3, out)
 
 
+class RuntimeDetectionTests(unittest.TestCase):
+    def detect(self, root, elixir, release):
+        version_output = f"Erlang/OTP {release} [erts-15.2.7]\nElixir {elixir}\n"
+        with mock.patch.object(
+            runner, "_simple_capture", side_effect=[(0, version_output, ""), (0, str(root), "")]
+        ):
+            return runner.detect_runtime(os.environ.copy(), base_manifest())
+
+    def test_exact_installed_otp_version_is_accepted_in_generic_installation_path(self):
+        for elixir, release, otp in (("1.18.4", "27", "27.3.4"), ("1.20.5", "28", "28.5")):
+            with self.subTest(otp=otp), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "otp"
+                version_file = root / "releases" / release / "OTP_VERSION"
+                version_file.parent.mkdir(parents=True)
+                version_file.write_text(otp + "\n", encoding="utf-8")
+                detected = self.detect(root, elixir, release)
+                self.assertEqual(detected["otp_pin_verified"], otp)
+                self.assertEqual(detected["otp_version"], otp)
+
+    def test_newer_patch_is_rejected_even_when_installation_path_contains_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "27.3.4"
+            version_file = root / "releases" / "27" / "OTP_VERSION"
+            version_file.parent.mkdir(parents=True)
+            version_file.write_text("27.3.4.21\n", encoding="utf-8")
+            with self.assertRaisesRegex(runner.RunnerError, "OTP patch mismatch"):
+                self.detect(root, "1.18.4", "27")
+
+    def test_missing_otp_version_is_rejected_even_when_path_contains_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "28.5"
+            root.mkdir()
+            with self.assertRaisesRegex(runner.RunnerError, "OTP_VERSION"):
+                self.detect(root, "1.20.5", "28")
+
+
 class DryRunTests(unittest.TestCase):
     def test_dry_run_does_not_execute_subprocesses(self):
         with tempfile.TemporaryDirectory() as tmp:

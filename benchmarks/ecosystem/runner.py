@@ -314,11 +314,19 @@ def detect_runtime(env: Dict[str, str], manifest: Optional[Dict[str, Any]] = Non
         pin = matches[0]
         detected["manifest_runtime_id"] = pin["id"]
         otp_pin = str(pin.get("otp"))
-        otp_root_str = str(detected["otp_root"])
-        if otp_pin not in otp_root_str and Path(otp_root_str).name != otp_pin:
+        root = Path(otp_root)
+        if not root.is_absolute():
+            raise RunnerError(f"invalid erl root for OTP_VERSION: {otp_root!r}")
+        version_file = root / "releases" / detected["otp_release"] / "OTP_VERSION"
+        try:
+            otp_version = version_file.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError) as exc:
+            raise RunnerError(f"could not read installed OTP_VERSION at {version_file}: {exc}") from exc
+        if otp_version != otp_pin:
             raise RunnerError(
-                f"OTP patch mismatch: manifest pins {otp_pin} but erl root is {otp_root_str}"
+                f"OTP patch mismatch: manifest pins {otp_pin} but installed OTP_VERSION is {otp_version!r}"
             )
+        detected["otp_version"] = otp_version
         detected["otp_pin_verified"] = otp_pin
     return detected
 
