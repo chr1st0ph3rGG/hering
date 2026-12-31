@@ -125,3 +125,100 @@ false`, profile `core`, repetitions 3 and seeds 1000–1002.
 - The opt-in benchmark is not part of `harness/check.py` or ordinary CI;
   WP22 release evidence uses this frozen commit/runtime trace and independent
   reviewer acceptance remains required (no self-approval/publish).
+
+## WP40.4 full core ecosystem line-parity verification (measured 2026-12-31)
+
+Measured on clean commit `31eabae2f9d2d5ec43c00b221f2a4422471c688b`
+(`profile=core`, `repetitions=3`, seeds 1000/1001/1002, timeout 120s, unchanged
+pins from `benchmarks/ecosystem/projects.json`), with two independent runner
+invocations:
+
+```sh
+python3 benchmarks/ecosystem/runner.py --manifest benchmarks/ecosystem/projects.json \
+  --profile core --repetitions 3 --timeout 120 \
+  --out .hering/evidence/WP40/core-elixir-1.18.4-otp-27.3.4
+python3 benchmarks/ecosystem/runner.py --manifest benchmarks/ecosystem/projects.json \
+  --profile core --repetitions 3 --timeout 120 \
+  --out .hering/evidence/WP40/core-elixir-1.20.5-otp-28.5
+```
+
+Each native/Hering repetition pair was evaluated by `compare.full_line_parity`
+(raw verdicts in each run's `full_line_parity.json`, aggregated in
+`summary.json` `line_parity`). Results below are actual measured outputs, not a
+parity claim:
+
+### Elixir 1.20.5 / OTP 28.5
+
+| Target | Rep | Seed | Verdict | Native covered/total | Hering covered/total | Native-only | Hering-only | Covered/uncovered disagreements | Exact call-count disagreements |
+|---|---:|---:|---|---|---|---:|---:|---:|---:|
+| decimal | 0 | 1000 | pass | 941/968 | 941/968 | 0 | 0 | 0 | 0 |
+| decimal | 1 | 1001 | pass | 941/968 | 941/968 | 0 | 0 | 0 | 0 |
+| decimal | 2 | 1002 | pass | 937/968 | 937/968 | 0 | 0 | 0 | 0 |
+| jason | 0 | 1000 | pass | 518/671 | 518/671 | 0 | 0 | 0 | 0 |
+| jason | 1 | 1001 | pass | 518/671 | 518/671 | 0 | 0 | 0 | 0 |
+| jason | 2 | 1002 | pass | 516/671 | 516/671 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 0 | 1000 | pass | 721/766 | 721/766 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 1 | 1001 | pass | 721/766 | 721/766 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 2 | 1002 | pass | 721/766 | 721/766 | 0 | 0 | 0 | 0 |
+| plug | 0 | 1000 | inconclusive | n/a | n/a | 0 | 0 | 0 | 0 |
+| plug | 1 | 1001 | fail | 2010/2330 | 1948/2193 | 137 | 0 | 0 | 1 |
+| plug | 2 | 1002 | fail | 2010/2330 | 1948/2193 | 137 | 0 | 0 | 3 |
+
+### Elixir 1.18.4 / OTP 27.3.4
+
+| Target | Rep | Seed | Verdict | Native covered/total | Hering covered/total | Native-only | Hering-only | Covered/uncovered disagreements | Exact call-count disagreements |
+|---|---:|---:|---|---|---|---:|---:|---:|---:|
+| decimal | 0 | 1000 | pass | 934/959 | 934/959 | 0 | 0 | 0 | 0 |
+| decimal | 1 | 1001 | pass | 934/959 | 934/959 | 0 | 0 | 0 | 0 |
+| decimal | 2 | 1002 | pass | 930/959 | 930/959 | 0 | 0 | 0 | 0 |
+| jason | 0 | 1000 | pass | 503/650 | 503/650 | 0 | 0 | 0 | 0 |
+| jason | 1 | 1001 | pass | 503/650 | 503/650 | 0 | 0 | 0 | 0 |
+| jason | 2 | 1002 | pass | 501/650 | 501/650 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 0 | 1000 | pass | 683/721 | 683/721 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 1 | 1001 | pass | 683/721 | 683/721 | 0 | 0 | 0 | 0 |
+| nimble_parsec | 2 | 1002 | pass | 683/721 | 683/721 | 0 | 0 | 0 | 0 |
+| plug | 0 | 1000 | fail | 1960/2274 | 1898/2137 | 137 | 0 | 0 | 0 |
+| plug | 1 | 1001 | fail | 1960/2274 | 1898/2137 | 137 | 0 | 0 | 2 |
+| plug | 2 | 1002 | fail | 1960/2274 | 1898/2137 | 137 | 0 | 0 | 4 |
+
+
+### Outcome and unresolved evidence
+
+- **Decimal, Jason, NimbleParsec: all 18 native/Hering pairs pass** across both
+  runtime pairs and all three seeds: exact executable line inventories,
+  covered/uncovered status, covered/total counts and integer call counts are
+  identical, with no mapping errors. This includes Jason compile-time lines
+  because both runs execute the same test suite separately under equal test
+  outcomes.
+- **Plug fails full parity on both runtime pairs (5 fail, 1 inconclusive):**
+  - Every valid Plug pair reports **137 native-only executable lines, all in
+    `src/plug_multipart.erl`**. These Erlang lines are measured by original Mix
+    `:cover` but are outside the canonical report's Elixir source manifest
+    (`docs/SUPPORT.md` / `docs/SPEC.md`); the Hering line metric retains the
+    original `:cover` counters for every manifest file and does not add
+    out-of-manifest files.
+  - Some valid Plug pairs also report exact call-count disagreements in Elixir
+    files (`lib/plug/conn.ex` lines 2073/2084/2085/2127 and
+    `lib/plug/conn/cookies.ex` lines 182/183; 0–4 lines per repetition). These
+    are separate test-suite executions with deterministic outcome equality but
+    nondeterministic internal call counts in the Plug tests; covered/uncovered
+    status still agrees.
+  - On Elixir 1.20.5 repetition 0, the Hering worker run failed upstream
+    `Plug.UploadTest::"test routes uploads to correct partition based on
+    process"` while the baseline passed; fail-closed test-result comparison
+    published no Hering report (`inconclusive`, 3 Plug Hering run records marked
+    `flaky` by repeated-classification detection). Elixir 1.18.4 repeated all
+    Plug tests equally with 0–4 call-count-only differences; all 36 runs were
+    `ok`.
+- Mapping/oracle validation errors: **0** on every pair; no covered/uncovered
+  disagreement on any valid pair; no native-only lines outside
+  `src/plug_multipart.erl`.
+- Because required Plug comparisons fail or are inconclusive, WP40 line-parity
+  acceptance is **not met** and no complete-parity/Hex release claim is made.
+  Resolving Plug requires an explicit owner decision on erlang-source scope
+  (`src/*.erl` in the canonical report) and on exact call-count semantics for
+  nondeterministic separate test executions.
+- Existing four non-line metrics remain unchanged; ordinary release gates on
+  this candidate pass on both runtime pairs (format, warnings-as-errors
+  compile, `mix test`, harness self/verify, `mix hering`, `mix hering.html`,
+  release/fidelity/gate and Python benchmark tests 53 OK).

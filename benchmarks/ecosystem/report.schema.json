@@ -33,6 +33,7 @@
           "coverage": {"type": ["object", "null"]},
           "coverage_stable": {"type": ["boolean", "null"]},
           "native_comparison": {"type": ["object", "null"]},
+          "line_parity": {"type": ["object", "null"]},
           "classifications": {"type": "array", "items": {"type": "string"}}
         }
       }

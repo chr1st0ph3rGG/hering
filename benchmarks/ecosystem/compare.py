@@ -974,6 +974,68 @@ def _numeric_or_none(value: Any) -> bool:
     return _is_number(value)
 
 
+def _line_parity_summary(group: List[Dict[str, Any]]) -> Dict[str, Any]:
+    repetitions = sorted(
+        {run.get("repetition") for run in group if _is_int(run.get("repetition"))}
+    )
+    entries: List[Dict[str, Any]] = []
+    for repetition in repetitions:
+        rep_runs = [run for run in group if run.get("repetition") == repetition]
+        candidates = [
+            run.get("full_line_parity")
+            for run in rep_runs
+            if isinstance(run.get("full_line_parity"), dict)
+        ]
+        seed = next((run.get("seed") for run in rep_runs if _is_int(run.get("seed"))), None)
+        if not candidates:
+            entry = {
+                "verdict": "inconclusive",
+                "checks": {},
+                "reasons": ["full line parity was not evaluated for this repetition"],
+                "errors": [],
+                "native": {"covered": None, "total": None, "percent": None},
+                "hering": {"covered": None, "total": None, "percent": None},
+                "native_only": [],
+                "hering_only": [],
+                "covered_uncovered_disagreements": [],
+                "hit_count_disagreements": [],
+                "denominators": {"native_lines": None, "hering_lines": None, "common": None},
+            }
+        else:
+            rank = {"pass": 0, "not_applicable": 1, "inconclusive": 2, "fail": 3}
+            worst = max(
+                candidates,
+                key=lambda item: rank.get(str(item.get("verdict")), 2),
+            )
+            entry = dict(worst)
+        entry["repetition"] = repetition
+        entry["seed"] = seed
+        entries.append(entry)
+
+    verdicts = [str(entry.get("verdict", "inconclusive")) for entry in entries]
+    counts: Dict[str, int] = {}
+    for verdict in sorted(set(verdicts)):
+        counts[verdict] = verdicts.count(verdict)
+    if not entries:
+        overall = "inconclusive"
+    elif all(verdict == "pass" for verdict in verdicts):
+        overall = "pass"
+    elif any(verdict == "fail" for verdict in verdicts):
+        overall = "fail"
+    elif any(verdict == "inconclusive" for verdict in verdicts):
+        overall = "inconclusive"
+    elif all(verdict == "not_applicable" for verdict in verdicts):
+        overall = "not_applicable"
+    else:
+        overall = "inconclusive"
+    return {
+        "verdict": overall,
+        "all_passed": bool(verdicts) and all(verdict == "pass" for verdict in verdicts),
+        "counts": counts,
+        "repetitions": entries,
+    }
+
+
 def summarize(
     runs: List[Dict[str, Any]], *, min_stability_repetitions: int = 1
 ) -> Dict[str, Any]:
@@ -1147,6 +1209,7 @@ def summarize(
                 "coverage": coverage,
                 "coverage_stable": coverage_stable,
                 "native_comparison": native_comparison,
+                "line_parity": _line_parity_summary(group),
                 "classifications": sorted(
                     {
                         str(r.get("classification"))

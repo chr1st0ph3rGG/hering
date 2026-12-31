@@ -202,6 +202,72 @@ class DryRunTests(unittest.TestCase):
             runner.build_plan(manifest, "bogus", 3, Path("/tmp/hering-bench-plan"))
 
 
+    def test_attach_native_comparisons_records_full_line_parity_per_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = {
+                "mode": "native",
+                "test_parity": "equal",
+                "raw_dir": str(root / "native"),
+                "_native_export": {
+                    "schema_version": 1,
+                    "tool": "erlang_cover",
+                    "files": {"lib/a.ex": {"3": 1}},
+                    "line_coverage": {"lib/a.ex": {"3": True}},
+                    "modules": [
+                        {
+                            "module": "Elixir.A",
+                            "file": "lib/a.ex",
+                            "calls": {"3": 1},
+                            "coverage": {"3": True},
+                        }
+                    ],
+                    "errors": [],
+                    "unmapped_modules": [],
+                },
+            }
+            hering = {
+                "mode": "hering",
+                "test_parity": "equal",
+                "raw_dir": str(root / "hering"),
+                "_hering_report": {
+                    "sites": [
+                        {
+                            "id": "line:lib/a.ex:3:1",
+                            "file": "lib/a.ex",
+                            "line": 3,
+                            "column": 1,
+                            "kind": "line",
+                            "outcome": None,
+                            "hits": 1,
+                        }
+                    ]
+                },
+            }
+            runner._attach_native_comparisons([native, hering], None)
+            verdict = native["full_line_parity"]
+            self.assertEqual(verdict["verdict"], "pass", verdict["reasons"])
+            self.assertEqual(verdict["native"], {"covered": 1, "total": 1, "percent": 100.0})
+            self.assertEqual(verdict["hering"], {"covered": 1, "total": 1, "percent": 100.0})
+            self.assertTrue((root / "native" / "full_line_parity.json").is_file())
+            self.assertTrue((root / "native" / "native_comparison.json").is_file())
+
+            hering["_hering_report"]["sites"][0]["hits"] = 2
+            native.pop("full_line_parity", None)
+            runner._attach_native_comparisons([native, hering], None)
+            self.assertEqual(native["full_line_parity"]["verdict"], "fail")
+            self.assertEqual(
+                native["full_line_parity"]["hit_count_disagreements"],
+                [{"file": "lib/a.ex", "line": 3, "native_hits": 1, "hering_hits": 2}],
+            )
+
+            native["test_parity"] = "mismatch"
+            hering["test_parity"] = "mismatch"
+            native.pop("full_line_parity", None)
+            runner._attach_native_comparisons([native, hering], None)
+            self.assertEqual(native["full_line_parity"]["verdict"], "inconclusive")
+
+
 class ClassificationTests(unittest.TestCase):
     def events(self, state="passed"):
         return {

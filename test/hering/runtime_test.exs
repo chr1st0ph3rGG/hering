@@ -568,9 +568,11 @@ defmodule Hering.RuntimeTest do
     writer
   end
 
-  defp suspend_writer_in_flight(writer, run, attempts \\ 5_000) do
+  defp suspend_writer_in_flight(writer, run, deadline \\ nil) do
+    deadline = deadline || System.monotonic_time(:millisecond) + 5_000
+
     cond do
-      attempts <= 0 ->
+      System.monotonic_time(:millisecond) >= deadline ->
         raise "could not suspend writer inside an admitted hit"
 
       not Process.alive?(writer) ->
@@ -589,26 +591,26 @@ defmodule Hering.RuntimeTest do
           count
         else
           :erlang.resume_process(writer)
-          :erlang.yield()
-          suspend_writer_in_flight(writer, run, attempts - 1)
+          Process.sleep(1)
+          suspend_writer_in_flight(writer, run, deadline)
         end
     end
   end
 
-  defp wait_for_closing_key!(table, attempts \\ 5_000) do
-    cond do
-      attempts <= 0 ->
-        raise "finalizer did not mark the run closing"
+  defp wait_for_closing_key!(table, deadline \\ nil) do
+    deadline = deadline || System.monotonic_time(:millisecond) + 5_000
 
-      true ->
-        case :ets.lookup(table, :"$hering_closing") do
-          [{:"$hering_closing", true}] ->
-            :ok
+    if System.monotonic_time(:millisecond) >= deadline do
+      raise "finalizer did not mark the run closing"
+    end
 
-          _other ->
-            :erlang.yield()
-            wait_for_closing_key!(table, attempts - 1)
-        end
+    case :ets.lookup(table, :"$hering_closing") do
+      [{:"$hering_closing", true}] ->
+        :ok
+
+      _other ->
+        Process.sleep(1)
+        wait_for_closing_key!(table, deadline)
     end
   rescue
     ArgumentError -> :ok
