@@ -48,6 +48,10 @@ If Hex succeeds but creating the GitHub release fails, inspect the existing
 Hex version and the run's commit, then create the missing tag/release through
 GitHub's Releases UI. Do not retry publication or change the version blindly.
 
+ExDoc is installed as a pinned, standalone escript on the release runner.
+It is not a dependency of Hering and does not create a project lockfile.
+The ordinary CI project remains dependency-free.
+
 The package and documentation are rebuilt from the same commit in the
 publishing job. Preview tarballs and docs are inspection artifacts, not
 asserted to be byte-identical to Hex's final upload.
