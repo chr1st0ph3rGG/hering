@@ -9,6 +9,9 @@ defmodule Hering.MixProject do
       start_permanent: Mix.env() == :prod,
       description: "Coverage with less red herrings. Best-effort coverage for Elixir",
       package: package(),
+      name: "Hering",
+      source_url: "https://github.com/chr1st0ph3rGG/hering",
+      docs: [main: "readme", extras: ["README.md", "docs/SUPPORT.md", "docs/AGENT_INTEGRATION.md"]],
       deps: deps()
     ]
   end
@@ -27,6 +30,6 @@ defmodule Hering.MixProject do
   end
 
   defp deps do
-    []
+    [{:ex_doc, "0.40.5", only: :dev, runtime: false}]
   end
 end
