@@ -344,8 +344,7 @@ defmodule Hering.IsolationTest do
   test "standalone CLI preserves the explicit equals-form ExUnit seed in both runs" do
     dir =
       new_project("explicit_seed", [
-        {"lib/seed.ex",
-         "defmodule HeringIsoExplicitSeed.Seed do\n  def value, do: :ok\nend\n"},
+        {"lib/seed.ex", "defmodule HeringIsoExplicitSeed.Seed do\n  def value, do: :ok\nend\n"},
         {"test/seed_test.exs",
          """
          defmodule HeringIsoExplicitSeed.SeedTest do
