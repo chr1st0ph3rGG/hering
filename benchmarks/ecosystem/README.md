@@ -53,7 +53,12 @@ python3 benchmarks/ecosystem/runner.py \
 ```
 
 Run the real benchmark under the exact pinned runtime pair (CI uses
-`erlef/setup-beam` for Elixir 1.18.4/OTP 27.3.4 and 1.20.5/OTP 28.5):
+`erlef/setup-beam` in strict mode on Ubuntu 24.04 for Elixir 1.18.4/OTP
+27.3.4 and 1.20.5/OTP 28.5). The runner verifies the installed
+`releases/<OTP release>/OTP_VERSION` file, not the installation directory's
+name; missing or nonmatching version metadata fails before measurements.
+Pull requests changing the benchmark run unit tests and runtime verification
+only; the full benchmark remains opt-in:
 
 ```sh
 PATH=/path/to/runtime/bin:$PATH python3 benchmarks/ecosystem/runner.py \

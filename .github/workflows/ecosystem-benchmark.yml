@@ -1,6 +1,10 @@
 name: Ecosystem benchmark (opt-in)
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/ecosystem-benchmark.yml'
+      - 'benchmarks/ecosystem/**'
   workflow_dispatch:
     inputs:
       profile:
@@ -20,7 +24,7 @@ permissions:
 
 jobs:
   benchmark:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -28,31 +32,41 @@ jobs:
         include:
           - elixir: "1.18.4"
             otp: "27.3.4"
+            otp-release: "27"
             label: elixir-1.18.4-otp-27.3.4
           - elixir: "1.20.5"
             otp: "28.5"
+            otp-release: "28"
             label: elixir-1.20.5-otp-28.5
     steps:
       - uses: actions/checkout@v4
 
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: ${{ matrix.elixir }}
-          otp-version: ${{ matrix.otp }}
+          elixir-version: v${{ matrix.elixir }}-otp-${{ matrix.otp-release }}
+          otp-version: OTP-${{ matrix.otp }}
+          version-type: strict
 
       - name: Unit tests
         run: python3 -m unittest discover -s benchmarks/ecosystem -p 'test_*.py'
 
+      - name: Verify installed runtime pins
+        working-directory: benchmarks/ecosystem
+        run: |
+          python3 -c 'import json, os; from pathlib import Path; import runner; print(json.dumps(runner.detect_runtime(os.environ.copy(), runner.load_manifest(Path("projects.json"))), indent=2))'
+
       - name: Dry run
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python3 benchmarks/ecosystem/runner.py             --manifest benchmarks/ecosystem/projects.json             --profile "${{ inputs.profile }}"             --out "bench-out/${{ matrix.label }}"             --repetitions "${{ inputs.repetitions }}"             --dry-run
 
       - name: Run ecosystem benchmark
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python3 benchmarks/ecosystem/runner.py             --manifest benchmarks/ecosystem/projects.json             --profile "${{ inputs.profile }}"             --out "bench-out/${{ matrix.label }}"             --repetitions "${{ inputs.repetitions }}"             --timeout 900
 
       - name: Upload benchmark evidence
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-benchmark-${{ matrix.label }}
