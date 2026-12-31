@@ -1,18 +1,49 @@
-# Hering agent contract
+# Hering contributor contract
 
-Read docs/SPEC.md, docs/superpowers/plans/2026-12-29-hering.md and harness/work-packages.json before writing code.
+Use [GitHub Issues](https://github.com/chr1st0ph3rGG/hering/issues) for new
+bugs, enhancements and release preparation. Read [SPEC](docs/SPEC.md) and
+the relevant support/architecture decisions before changing behavior. The
+numbered development work packages and dated plans are
+[historical records](docs/superpowers/plans/README.md), not an active backlog.
 
-- Implement one ready work package at a time; dependencies must be accepted before starting. Keep the product implementation in Elixir. Python is only an independent harness.
-- Write failing regression tests first; run them, implement the smallest correct change, run them again, then run all established gates. Commit separately per WP. No unrelated refactors.
-- Treat harness/check.py, harness/fixtures/, harness/work-packages.json, docs/SPEC.md and this file as owner-controlled acceptance contracts. Never change expectations, disable checks, weaken gates, hide failures, or exclude code to obtain a pass. Propose contract changes separately for owner approval.
-- Never report unsupported or unknown coverage as covered, uncovered with invented denominator, or 100%. Never merge line counts into branch or condition numbers. Count unexecuted sites from inventory, not from observed hits.
-- Do not instrument guards with ordinary function calls, evaluate user expressions twice, change short-circuit behavior, leak instrumentation into production builds, or suppress user exceptions.
-- No production dependency on :cover. No rewriting project source files in place. No network services needed to measure coverage.
-- Each WP handoff: WP ID, commit SHA, changed files, exact commands and exit codes, test fixture evidence, known limitations, unresolved blockers. Write evidence under .hering/evidence/ (ignored); do not fabricate results.
-- If a public API, acceptance criterion or runtime compatibility issue is ambiguous, stop and document the question. Do not silently relax the contract.
-- Verification commands are cumulative for the ordinary correctness gates: formatting, warnings-as-errors compilation, project tests, independent oracle self-test and verification, and Hering self-coverage report. Run the relevant focused regression tests first; run ordinary gates at WP acceptance, with the established CI matrix. A passing test run is not equivalent to a passing coverage gate.
-- External ecosystem benchmarks are explicitly NOT cumulative per-WP gates. Run the full pinned core benchmark (both runtime pairs, three repetitions per WP12) only for WP12/WP22 benchmark or release evidence, or when the owner explicitly requests it. For intermediate runtime, compiler, instrumentation or report changes, use local deterministic regression fixtures; a bounded targeted upstream smoke test is optional if it addresses a concrete compatibility question. If benchmark tooling changes, test the affected harness and use a dry-run where useful. Do not start a full benchmark as part of routine WP acceptance; record deferred benchmark evidence honestly, and never describe smoke tests as full benchmark evidence.
-- No self-approval of release; release evidence needs independent review. Do not publish packages or merge protected branches unless instructed.
-
-DeepSeek may implement the production code. This repository starts with the harness and planning artifacts, not implementation.
-
+- Keep each change focused on its issue. First reproduce a reported defect
+  with a failing regression test; fix only confirmed behavior, then run the
+  focused and ordinary verification gates. Link the issue in the PR and
+  close it with evidence if the defect cannot be reproduced.
+- Keep production code in Elixir. Python is only an independent harness.
+  No unrelated refactors or speculative rewrites.
+- Treat the SPEC, this contract, harness/check.py and harness/fixtures/ as
+  owner-controlled acceptance contracts. Do not change expectations, disable
+  checks, weaken gates, hide failures or exclude code to obtain a pass.
+  Propose changes to the contract separately for owner approval.
+- Never report unsupported or unknown coverage as covered, uncovered with
+  invented denominator, or 100%. Never merge line counts into branch or
+  condition numbers. Count unexecuted sites from inventory, not observed hits.
+- Do not instrument guards with ordinary function calls, evaluate user
+  expressions twice, change short-circuit behavior, leak instrumentation
+  into production builds or suppress user exceptions.
+- Preserve the approved backend decisions and runtime dependency policy: no
+  production dependency on :cover; the separate reference run approved in
+  ADR 0006 is unchanged. No in-place rewriting of project source files or
+  network service required
+  to measure coverage.
+- PR handoff: linked issue, commit SHA, changed behavior, exact verification
+  commands and exit codes, relevant fixture evidence, known limitations and
+  unresolved failures. Record evidence under .hering/evidence/
+  (ignored). Do not fabricate results.
+- If a public API, acceptance criterion or runtime compatibility issue is
+  ambiguous, document it and ask the owner before changing the contract.
+- Ordinary acceptance gates remain cumulative: format, warnings-as-errors
+  compilation, project tests, independent oracle self-test and verification,
+  Hering self-coverage and HTML report, and existing release evidence
+  controls across the established CI matrix. A passing test run is not
+  equivalent to a passing coverage gate.
+- External ecosystem benchmarks are not routine per-issue gates. Run the
+  full pinned core benchmark on both runtime pairs with three repetitions
+  only for benchmark/release evidence or explicit owner request. Use
+  deterministic local regressions and, when warranted, a bounded upstream
+  smoke test for intermediate changes. Never describe smoke tests as full
+  benchmark evidence.
+- Releases require independent acceptance of the existing release criteria.
+  Do not self-approve, publish packages or merge protected branches unless
+  instructed by the owner.
