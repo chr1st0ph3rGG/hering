@@ -367,7 +367,7 @@ defmodule Hering.IsolationTest do
 
     {output, status} = run_mix_hering(dir)
 
-    assert status != 0, output
+    assert status == 2, output
     assert output =~ "Failed" or output =~ "failure"
     assert File.exists?(report_path(dir))
     refute File.read!(report_path(dir)) == JSON.encode!(%{"stale" => true}) <> "\n"
@@ -377,6 +377,72 @@ defmodule Hering.IsolationTest do
     assert Enum.any?(report["sites"], fn site ->
              site["kind"] == "function" and site["hits"] > 0
            end)
+  end
+
+  test "abnormal baseline exit after artifact creation publishes no report" do
+    dir =
+      new_project("baseline_abnormal_exit", [
+        {"lib/counter.ex",
+         "defmodule HeringIsoBaselineAbnormal.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/abnormal_test.exs",
+         """
+         defmodule HeringIsoBaselineAbnormal.CounterTest do
+           use ExUnit.Case, async: false
+
+           test "baseline artifacts then abnormal exit" do
+             assert HeringIsoBaselineAbnormal.Counter.value() == :ok
+
+             if String.contains?(
+                  System.get_env("HERING_SUITE_RESULT_PATH") || "",
+                  "baseline_result.json"
+                ) do
+               System.at_exit(fn _ -> System.halt(3) end)
+             end
+           end
+         end
+         """}
+      ])
+
+    write_stale_report!(dir)
+    {output, status} = run_mix_hering(dir)
+
+    assert status != 0, output
+    refute File.exists?(report_path(dir))
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
+  end
+
+  test "abnormal worker exit after staged report is ready publishes no report" do
+    dir =
+      new_project("worker_abnormal_exit", [
+        {"lib/counter.ex",
+         "defmodule HeringIsoWorkerAbnormal.Counter do\n  def value, do: :ok\nend\n"},
+        {"test/abnormal_test.exs",
+         """
+         defmodule HeringIsoWorkerAbnormal.CounterTest do
+           use ExUnit.Case, async: false
+
+           test "worker artifacts then abnormal exit" do
+             assert HeringIsoWorkerAbnormal.Counter.value() == :ok
+
+             if String.contains?(
+                  System.get_env("HERING_SUITE_RESULT_PATH") || "",
+                  "worker_result.json"
+                ) do
+               System.at_exit(fn _ -> System.halt(3) end)
+             end
+           end
+         end
+         """}
+      ])
+
+    write_stale_report!(dir)
+    {output, status} = run_mix_hering(dir)
+
+    assert status != 0, output
+    refute File.exists?(report_path(dir))
+    refute File.dir?(PublicationLock.lock_path(dir))
+    assert stage_dirs(dir) == []
   end
 
   test "worker timeout removes stale output and a later run succeeds" do

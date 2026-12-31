@@ -16,14 +16,15 @@ defmodule Hering.Execution.Worker do
   The worker owns Hering instrumentation state and the controller reads the
   reference `:cover` data; both runs bind their measurements to the same
   canonical source manifest (`files` path/SHA-256 entries), and the controller
-  rejects source-manifest mismatches before publication. The combined staged
-  report is published atomically with `File.rename/2` to `cover/hering.json`
-  only after normal worker completion and independent report validation.
-  Timeouts, worker crashes, instrumentation/compilation failures, missing
-  reference data, differing test results, source-manifest mismatches or
-  interrupted runs leave no newly published report (and never a stale previous
-  report); identical failing test suites still publish the report and preserve
-  the worker's nonzero exit status.
+  rejects source-manifest mismatches and completion exit status mismatches
+  before publication. The combined staged report is published atomically with
+  `File.rename/2` to `cover/hering.json` only after normal worker completion,
+  matching completion exit status, source-manifest binding and independent
+  report validation. Timeouts, worker crashes, instrumentation/compilation
+  failures, missing reference data, differing test results, source-manifest
+  mismatches or interrupted runs leave no newly published report (and never a
+  stale previous report); identical failing test suites still publish the
+  report and preserve the worker's nonzero exit status.
 
   A bounded timeout can be configured with `HERING_WORKER_TIMEOUT_MS`
   (default: `#{900_000}` ms). The worker path refuses to recurse into another
@@ -45,6 +46,7 @@ defmodule Hering.Execution.Worker do
   @reference_sources_file "reference_sources.json"
   @reference_sources_initial_file "reference_sources.initial.json"
   @default_timeout_ms 900_000
+  @default_suite_exit_status 2
   @timeout_exit_status 124
   @conflict_exit_status 75
 
@@ -97,6 +99,7 @@ defmodule Hering.Execution.Worker do
         line_sites_file = Path.join(stage_dir, "line_sites.json")
         reference_sources = Path.join(stage_dir, @reference_sources_file)
         {shared_args, seed} = shared_suite_args(args)
+        suite_exit_expectation = suite_exit_expectation(args)
 
         controller_start =
           case PublicationLock.owner(root) do
@@ -152,14 +155,22 @@ defmodule Hering.Execution.Worker do
                    baseline_status,
                    baseline_result,
                    coverdata,
-                   reference_sources
+                   reference_sources,
+                   suite_exit_expectation
                  ),
                {:ok, line_sites} <-
                  Hering.LineCoverage.Reference.sites(coverdata, root, baseline_build_dir),
                :ok <- write_line_sites(line_sites_file, line_sites),
                {:ok, exit_status} <-
                  spawn_worker(shared_args, root, worker_env) do
-            finish_controller(exit_status, run_id, stage_dir, final_report, root)
+            finish_controller(
+              exit_status,
+              run_id,
+              stage_dir,
+              final_report,
+              root,
+              suite_exit_expectation
+            )
           else
             {:timeout, elapsed_ms} ->
               IO.puts(
@@ -432,26 +443,41 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp finish_controller(exit_status, run_id, stage_dir, final_report, root) do
+  defp finish_controller(exit_status, run_id, stage_dir, final_report, root, expectation) do
     status = read_status(stage_dir)
 
     case status do
       %{"run_id" => ^run_id, "state" => "report_ready"} ->
-        staged_report = Path.join(stage_dir, "hering.json")
+        case validate_worker_run(exit_status, stage_dir, expectation) do
+          :ok ->
+            staged_report = Path.join(stage_dir, "hering.json")
 
-        case read_valid_staged_report(staged_report) do
-          {:ok, report} ->
-            publish_staged_report(
-              exit_status,
-              staged_report,
-              final_report,
-              report,
-              stage_dir,
-              root
+            case read_valid_staged_report(staged_report) do
+              {:ok, report} ->
+                publish_staged_report(
+                  exit_status,
+                  staged_report,
+                  final_report,
+                  report,
+                  stage_dir,
+                  root
+                )
+
+              :error ->
+                IO.puts(
+                  :stderr,
+                  "Hering worker staged report failed validation; no report published"
+                )
+
+                error_status(exit_status)
+            end
+
+          {:error, reason} ->
+            IO.puts(
+              :stderr,
+              "Hering worker completion check failed: #{inspect(reason)}; no report published"
             )
 
-          :error ->
-            IO.puts(:stderr, "Hering worker staged report failed validation; no report published")
             error_status(exit_status)
         end
 
@@ -725,7 +751,7 @@ defmodule Hering.Execution.Worker do
     end
   end
 
-  defp validate_baseline_run(status, result_path, coverdata, manifest_path) do
+  defp validate_baseline_run(status, result_path, coverdata, manifest_path, expectation) do
     cond do
       not File.regular?(result_path) ->
         {:error, {:baseline_failed, status, {:missing_baseline_result, result_path}}}
@@ -737,8 +763,91 @@ defmodule Hering.Execution.Worker do
         {:error, {:baseline_failed, status, {:missing_reference_source_manifest, manifest_path}}}
 
       true ->
-        :ok
+        case validate_suite_status(read_suite_result(result_path), status, expectation) do
+          :ok -> :ok
+          {:error, reason} -> {:error, {:baseline_failed, status, reason}}
+        end
     end
+  end
+
+  defp validate_worker_run(exit_status, stage_dir, expectation) do
+    result_path = Path.join(stage_dir, "worker_result.json")
+    validate_suite_status(read_suite_result(result_path), exit_status, expectation)
+  end
+
+  defp validate_suite_status({:ok, failures}, status, expectation) do
+    expected = expected_suite_statuses(failures, expectation)
+
+    if status in expected do
+      :ok
+    else
+      {:error, {:unexpected_exit_status, status, expected}}
+    end
+  end
+
+  defp validate_suite_status(:error, _status, _expectation),
+    do: {:error, :invalid_suite_result}
+
+  defp suite_exit_expectation(args) do
+    {opts, _rest, _invalid} =
+      OptionParser.parse(args,
+        switches: [exit_status: :integer, warnings_as_errors: :boolean]
+      )
+
+    %{
+      failure_status: Keyword.get(opts, :exit_status, @default_suite_exit_status),
+      warnings_as_errors?: Keyword.get(opts, :warnings_as_errors, false)
+    }
+  end
+
+  defp expected_suite_statuses(failures, %{
+         failure_status: failure_status,
+         warnings_as_errors?: warnings_as_errors?
+       }) do
+    cond do
+      failures > 0 and warnings_as_errors? -> [failure_status, failure_status + 1]
+      failures > 0 -> [failure_status]
+      warnings_as_errors? -> [0, 1]
+      true -> [0]
+    end
+  end
+
+  defp read_suite_result(path) do
+    with {:ok, body} <- File.read(path),
+         {:ok, result} <- decode_json(body),
+         {:ok, failures} <- suite_failure_count(result) do
+      {:ok, failures}
+    else
+      _ -> :error
+    end
+  end
+
+  defp suite_failure_count(result) when is_map(result) do
+    tests = result["tests"]
+    counts = result["counts"]
+
+    with 1 <- result["schema_version"],
+         true <- is_list(tests),
+         true <- is_map(counts),
+         {:ok, failed} <- non_negative_count(counts["failed"]),
+         {:ok, invalid} <- non_negative_count(counts["invalid"]),
+         {:ok, total} <- non_negative_count(counts["tests"]),
+         true <- total == length(tests),
+         true <- failed == count_outcome(tests, "failed"),
+         true <- invalid == count_outcome(tests, "invalid") do
+      {:ok, failed + invalid}
+    else
+      _ -> :error
+    end
+  end
+
+  defp suite_failure_count(_result), do: :error
+
+  defp non_negative_count(value) when is_integer(value) and value >= 0, do: {:ok, value}
+  defp non_negative_count(_value), do: :error
+
+  defp count_outcome(tests, outcome) do
+    Enum.count(tests, &(is_map(&1) and &1["outcome"] == outcome))
   end
 
   defp write_line_sites(path, line_sites) do

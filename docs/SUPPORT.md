@@ -477,7 +477,11 @@ and its statement/function/branch/condition inventories and hits are unchanged.
 A combined report is published only if the baseline and worker test result sets
 (test identities and outcomes) are identical and the canonical source manifest
 is unchanged across both runs; differing results or a persistent source
-modification fail the run with no report. The reference run records its source
+modification fail the run with no report. Each isolated process's actual
+completion exit status must also match its completed suite result (0 for an
+all-pass suite, the configured ExUnit failure status for failed/invalid tests,
+or the warnings-as-errors adjustment when requested); abnormal termination after
+artifact creation publishes no report. The reference run records its source
 manifest before and after its test execution, the worker compares its own
 manifest with that reference manifest, and the controller rechecks the staged
 worker report against the reference manifest and current project sources before
