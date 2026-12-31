@@ -75,4 +75,13 @@ jobs:
           test -s "$RUNNER_TEMP/hering.plt"
       - name: Analyze production BEAMs
         run: |
-          dialyzer --raw --plt "$RUNNER_TEMP/hering.plt" _build/dev/lib/hering/ebin
+          # OTP 28's --raw printer crashes for a warning without a function ID.
+          # The public API returns the original diagnostic terms instead.
+          elixir -e '
+            [plt] = System.argv()
+            files = Path.wildcard("_build/dev/lib/hering/ebin/*.beam")
+            if files == [], do: raise("No Hering BEAM files")
+            warnings = :dialyzer.run(files: Enum.map(files, &String.to_charlist/1), init_plt: String.to_charlist(plt), get_warnings: true)
+            Enum.each(warnings, &IO.inspect(&1, limit: :infinity, printable_limit: :infinity))
+            if warnings != [], do: System.halt(2)
+          ' "$RUNNER_TEMP/hering.plt"

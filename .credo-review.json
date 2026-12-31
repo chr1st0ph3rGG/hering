@@ -1,0 +1,1829 @@
+{
+  "schema_version": 1,
+  "reviews": [
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 15,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 13, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Diff.evaluate",
+        "trigger": "evaluate",
+        "context_sha256": "84f0259d54fc2f3929a58478057b22d5ddabb6d1ed7e2cbe6283058e9db863e9"
+      },
+      "reviewed_line": 78,
+      "reason": "Keep report verification, diff parsing, evidence aggregation and status ordering visible in the orchestration."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 31,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 14, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Diff.snapshot_failure_reason",
+        "trigger": "snapshot_failure_reason",
+        "context_sha256": "a55d2816f4980f0c2291f64533926dbff0bbce12f19d30b244c6c31163e549a6"
+      },
+      "reviewed_line": 255,
+      "reason": "Explicitly map provenance failures to stable diagnostic reasons rather than collapse distinct errors."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 23,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 12, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Diff.normalize_opts!",
+        "trigger": "normalize_opts!",
+        "context_sha256": "bf53b1c730750b9aa13de5a4b2f906f9fd7e5a0ebe5fa6784e1b5717d9991c16"
+      },
+      "reviewed_line": 273,
+      "reason": "Sequential input checks preserve specific error messages and reject unbound diff input."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 5,
+        "scope": "Hering.Diff.detect_multiline",
+        "trigger": "detect_multiline",
+        "context_sha256": "706b8a8ebdead0ab8ec5162ed896d568c9fa92459a7b3508241ed9aacdf1fd69"
+      },
+      "reviewed_line": 527,
+      "reason": "Keep the conservative enclosing-hunk and nearest-site selection in one visible reduction; this is diagnostic only."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 15,
+        "column_end": 19,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 5,
+        "scope": "Hering.Diff.detect_multiline",
+        "trigger": "case",
+        "context_sha256": "eaa63927cd80d9bff82190d8f94fa335c8e4fe965fd3b5f8fe40ce45e8356415"
+      },
+      "reviewed_line": 548,
+      "reason": "Keep the conservative enclosing-hunk and nearest-site selection in one visible reduction; this is diagnostic only."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 4,
+        "scope": "Hering.Diff.load_source_analyses",
+        "trigger": "case",
+        "context_sha256": "1de153147e25ed48d5efdcafa49093ba9f0bcdade76e4de1ecc554c1b9dd59e5"
+      },
+      "reviewed_line": 603,
+      "reason": "Read, verify hash and analyze in order, preserving distinct failure evidence for each step."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 27,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Diff.literal_token_lines",
+        "trigger": "literal_token_lines",
+        "context_sha256": "aa9a3b09214b47976802dc371cd9bb4a83568721477cf917c0e657f870a34482"
+      },
+      "reviewed_line": 777,
+      "reason": "Token metadata is an internal API; keep explicit exception/catch boundary and conservative fallback for unexpected token shape."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/diff.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Diff.literal_token_lines",
+        "trigger": "try",
+        "context_sha256": "d494466471c06a482beb99436ba4011632cc74d2fcdfcc65d9081c98dea11de3"
+      },
+      "reviewed_line": 778,
+      "reason": "Token metadata is an internal API; keep explicit exception/catch boundary and conservative fallback for unexpected token shape."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 18,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 13, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Diff.token_span",
+        "trigger": "token_span",
+        "context_sha256": "cf31302686adb7d3cc43ec2e39f3c10f1e1ee02372deb957614b1920dd5415f3"
+      },
+      "reviewed_line": 807,
+      "reason": "Separate token kinds and tuple shapes deliberately accommodate metadata differences."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 15,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Diff.end_line_from_parts",
+        "trigger": "case",
+        "context_sha256": "776bfdd48ba901b3767d132711d56efdd7cc636a91f722a30d37970975eb2fcb"
+      },
+      "reviewed_line": 846,
+      "reason": "Literal part type and tuple-shape cases ensure conservative multiline bounds."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 19,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 32, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Diff.parse_lines",
+        "trigger": "parse_lines",
+        "context_sha256": "9a2b2dc3ad1f898fe0a9edbbcb0205c1f54746eae9c4c618989da6eddb6fb071"
+      },
+      "reviewed_line": 999,
+      "reason": "Unified-diff parser dispatches distinct header and payload forms in a single state machine; splitting only to reduce the score obscures state transitions."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 17, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Diff.finalize_section",
+        "trigger": "finalize_section",
+        "context_sha256": "8a4f497307ea75bd2afc9f9e08b93122cadc24aa776d0dd46158ca3441eb2af7"
+      },
+      "reviewed_line": 1228,
+      "reason": "Explicit validation of file status, marker and rename combinations retains fail-closed diagnostics."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 20,
+        "filename": "lib/hering/diff.ex",
+        "message": "Function is too complex (cyclomatic complexity is 13, max is 9).",
+        "priority": 5,
+        "scope": "Hering.Diff.consume_hunk",
+        "trigger": "consume_hunk",
+        "context_sha256": "56d50a681f2254f30c597cd900fa055685bb5c3afd5a52cc650b5d9c0f4a97b5"
+      },
+      "reviewed_line": 1353,
+      "reason": "Parser distinguishes added, deleted, context and marker lines and validates each remaining count before advancing."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/execution/publication_lock.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 5,
+        "scope": "Hering.Execution.PublicationLock.holder_start",
+        "trigger": "case",
+        "context_sha256": "653b0be79e42fe5d08c9a9a8f472c926f22d9d396501adfb39c05ddc97bf05bc"
+      },
+      "reviewed_line": 136,
+      "reason": "Socket acquisition and initialization are ordered; nested error paths visibly close the socket before reporting failure."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/execution/publication_lock.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Execution.PublicationLock.read_process_start_time",
+        "trigger": "case",
+        "context_sha256": "53e23e1a65d4c5c125b894f87089d94149713391c683dcd751b5db7be9338a6e"
+      },
+      "reviewed_line": 325,
+      "reason": "Each /proc parse stage can fail independently and returns nil; retain explicit shape checks."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 28,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Execution.Worker.run_owned_controller",
+        "trigger": "run_owned_controller",
+        "context_sha256": "2daa1fde6ba1f82dfe2fdf7c17940d32f1574564d9278f19cc8d976392c3203d"
+      },
+      "reviewed_line": 81,
+      "reason": "Keep controller ownership, reference/worker sequencing and failure cleanup visible; fully qualified Reference call identifies independent backend."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 39,
+        "column_end": 41,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Execution.Worker.run_owned_controller",
+        "trigger": "fn",
+        "context_sha256": "37808dcc0c2271c04f89f806838f00ba4ef3afc54e85209b6a45affc9c484b3a"
+      },
+      "reviewed_line": 129,
+      "reason": "Keep controller ownership, reference/worker sequencing and failure cleanup visible; fully qualified Reference call identifies independent backend."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 18,
+        "column_end": 47,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -6,
+        "scope": "Hering.Execution.Worker.run_owned_controller",
+        "trigger": "Hering.LineCoverage.Reference",
+        "context_sha256": "a52b29d4701bacdb678714d1e71cea23ab515db25bc437c4c012a95bbb8374f7"
+      },
+      "reviewed_line": 163,
+      "reason": "Keep controller ownership, reference/worker sequencing and failure cleanup visible; fully qualified Reference call identifies independent backend."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 2,
+        "scope": "Hering.Execution.Worker.prepare_reference_source_manifest!",
+        "trigger": "case",
+        "context_sha256": "7abe5c31e0c0ac4c0ff7d2dd393757ab661a8a31975cfef326778632f4771583"
+      },
+      "reviewed_line": 263,
+      "reason": "Retain distinct unavailable and write-failure diagnostics before reference execution."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 2,
+        "scope": "Hering.Execution.Worker.finish_reference_source_manifest!",
+        "trigger": "if",
+        "context_sha256": "2e4c3420885193a370e1cd7c0c297689191a25df8565e29985604b768ebcad12"
+      },
+      "reviewed_line": 293,
+      "reason": "The staged manifest is published only on equality; distinct error and changed-source paths remain visible."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 5,
+        "scope": "Hering.Execution.Worker.finish_controller",
+        "trigger": "case",
+        "context_sha256": "25b46184e0751abe904ce14d38aeae248738be0fdde5bba7a1846ecf325f11c4"
+      },
+      "reviewed_line": 462,
+      "reason": "Ownership, completion validation, staged report validation and publication must remain in this order."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 14,
+        "column_end": 43,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -7,
+        "scope": "Hering.Execution.Worker.reference_line_data",
+        "trigger": "Hering.LineCoverage.Reference",
+        "context_sha256": "3d07cb5cd0c13475057ef7a9a23547aac7eb1a41779589088a88999ac0ab8221"
+      },
+      "reviewed_line": 921,
+      "reason": "Fully qualified Reference call distinguishes the independent backend from Hering AST evidence."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.WithSingleClause",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/execution/worker.ex",
+        "message": "`with` contains only one <- clause and an `else` branch, consider using `case` instead",
+        "priority": 3,
+        "scope": "Hering.Execution.Worker.read_json_file",
+        "trigger": "with",
+        "context_sha256": "fd0d26e1760f6de9b45feadef4f8491c719fc0ba06591dcd76cfcaa345334ac9"
+      },
+      "reviewed_line": 951,
+      "reason": "The with clause denotes file-read success followed by separately bounded JSON parsing; both errors are conservatively absent evidence."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.StringSigils",
+        "column": null,
+        "column_end": null,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "More than 3 quotes found inside string literal, consider using a sigil instead.",
+        "priority": -7,
+        "scope": "Hering.Export.Cobertura.render",
+        "trigger": " lines-covered=\"                \" lines-valid=\"              \"",
+        "context_sha256": "156e03a5d0768957343495a33d8323ebedbe43a6d1159ce8405994eeea744146"
+      },
+      "reviewed_line": 47,
+      "reason": "Retain XML string concatenation consistent with other XML attributes; no functional value in changing delimiters."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.StringSigils",
+        "column": null,
+        "column_end": null,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "More than 3 quotes found inside string literal, consider using a sigil instead.",
+        "priority": -7,
+        "scope": "Hering.Export.Cobertura.render",
+        "trigger": " branches-covered=\"                   \" branches-valid=\"                 \"",
+        "context_sha256": "3ea3f3c098a76fc210ef73ee1f82218aacc1256b662ce940652757e33d13520b"
+      },
+      "reviewed_line": 48,
+      "reason": "Retain XML string concatenation consistent with other XML attributes; no functional value in changing delimiters."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 70,
+        "column_end": 72,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Export.Cobertura.build_class",
+        "trigger": "fn",
+        "context_sha256": "84ee012410d020715a7fc85ed8b152d21b8b6260652db9677fc2f27a3d532f98"
+      },
+      "reviewed_line": 85,
+      "reason": "Branch-only line entries are a documented lossy projection; keep the explicit existing-line preservation case."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.StringSigils",
+        "column": null,
+        "column_end": null,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "More than 3 quotes found inside string literal, consider using a sigil instead.",
+        "priority": -7,
+        "scope": "Hering.Export.Cobertura.render_class",
+        "trigger": "        <class name=\"                     \" filename=\"                         \"",
+        "context_sha256": "f443d958d8da484e772597b60509c6bcb892186398aa10a2cedb9cb51afc609f"
+      },
+      "reviewed_line": 140,
+      "reason": "Retain XML attribute construction consistent with surrounding exporter strings."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.StringSigils",
+        "column": null,
+        "column_end": null,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "More than 3 quotes found inside string literal, consider using a sigil instead.",
+        "priority": -7,
+        "scope": "Hering.Export.Cobertura.render_method",
+        "trigger": "            <method name=\"       \" signature=\"\" line-rate=\"       \"",
+        "context_sha256": "c2c8baac1e23d90270258b359e9b6013bd2350e4f183d4fb4e28a22467e19e6d"
+      },
+      "reviewed_line": 164,
+      "reason": "Retain XML attribute construction consistent with surrounding exporter strings."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 22,
+        "column_end": 24,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Export.Cobertura.render_line",
+        "trigger": "if",
+        "context_sha256": "e306bc4a5d3e2cd26aa4c5d42021982897c15786a6dd267a8f2e25dad0e882bc"
+      },
+      "reviewed_line": 186,
+      "reason": "Branch rendering explicitly computes per-line outcome totals and conditions; keep existing XML string convention."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.StringSigils",
+        "column": null,
+        "column_end": null,
+        "filename": "lib/hering/export/cobertura.ex",
+        "message": "More than 3 quotes found inside string literal, consider using a sigil instead.",
+        "priority": -6,
+        "scope": "Hering.Export.Cobertura.render_line",
+        "trigger": "            <line number=\"       \" hits=\"       \" branch=\"true\"",
+        "context_sha256": "94b36cb5379552ffa5784ac889765f46f10a84965212652d5ce8a30d6bd3cc00"
+      },
+      "reviewed_line": 192,
+      "reason": "Branch rendering explicitly computes per-line outcome totals and conditions; keep existing XML string convention."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/gate.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Gate.current_project_config",
+        "trigger": "try",
+        "context_sha256": "90273510930dd5a1adf3307c2834f9b2f0eeea9c771bc75b9527522ba25256eb"
+      },
+      "reviewed_line": 170,
+      "reason": "Explicit try isolates Mix project lookup and converts unavailable context to a conservative result."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 25,
+        "filename": "lib/hering/gate.ex",
+        "message": "Function is too complex (cyclomatic complexity is 16, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Gate.provenance_reason",
+        "trigger": "provenance_reason",
+        "context_sha256": "dd9af19284c8227a41f4bca9c0b01e3456fe22c4a02cf78922273e7f166036e8"
+      },
+      "reviewed_line": 189,
+      "reason": "One explicit case per stable provenance error is readily auditable and not algorithmic complexity."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 23,
+        "filename": "lib/hering/gate.ex",
+        "message": "Function is too complex (cyclomatic complexity is 15, max is 9).",
+        "priority": 5,
+        "scope": "Hering.Gate.evaluate_metric",
+        "trigger": "evaluate_metric",
+        "context_sha256": "f3c8d0550442895ece9ea764255f84d929223bb0ae073e1e0a74ed28e7a67b7a"
+      },
+      "reviewed_line": 209,
+      "reason": "Preserve check precedence for completeness, strict unsupported evidence and threshold counts."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/gate.ex",
+        "message": "Function is too complex (cyclomatic complexity is 15, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Gate.normalize_policy",
+        "trigger": "normalize_policy",
+        "context_sha256": "72fc516c4d1de26f8f7ad9f2369683a09e3a6feb8ea9821d94195e8c55ad13ce"
+      },
+      "reviewed_line": 295,
+      "reason": "Validate each policy field independently with distinct diagnostics; keep invalid combinations explicit."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 39,
+        "column_end": 41,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumentation.Context.apply_directive",
+        "trigger": "fn",
+        "context_sha256": "930d012d5c7c02b565a3e8e77f2a2ee5e0ddf839110bee6d19aa6ecc1b7e0f68"
+      },
+      "reviewed_line": 101,
+      "reason": "Grouped aliases/requires/imports and single target directives use separate semantic paths and preserve unresolved fallback."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 39,
+        "column_end": 41,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumentation.Context.apply_directive",
+        "trigger": "fn",
+        "context_sha256": "50c080fe80e661af8b8ff316d2c7ea7554f5a3f38180f96cb02aa4975da877ed"
+      },
+      "reviewed_line": 121,
+      "reason": "Grouped aliases/requires/imports and single target directives use separate semantic paths and preserve unresolved fallback."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 15,
+        "column_end": 17,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumentation.Context.apply_directive",
+        "trigger": "if",
+        "context_sha256": "81bb4391d5d78a0a75334da469a897020aa1b05bd906ed79e61cd6e2ddea5066"
+      },
+      "reviewed_line": 151,
+      "reason": "Grouped aliases/requires/imports and single target directives use separate semantic paths and preserve unresolved fallback."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.apply_require",
+        "trigger": "if",
+        "context_sha256": "c2943318c626f6f925a044eb727ec9e0d84efaa976b5c58dad4e5253db89ce89"
+      },
+      "reviewed_line": 195,
+      "reason": "Preserve alias option and resolvable module checks for lexical require semantics."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 15,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumentation.Context.grouped_modules",
+        "trigger": "if",
+        "context_sha256": "d7e4483e98bbf2e9db20dff8da0a17571be3940219d56588ec9efdc4cd6c0608"
+      },
+      "reviewed_line": 222,
+      "reason": "Validate base and every child before returning a resolved group; otherwise fail conservatively."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 37,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function is too complex (cyclomatic complexity is 13, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.classify_resolved_unqualified",
+        "trigger": "classify_resolved_unqualified",
+        "context_sha256": "8574a88a0feaca2285cdc683f850e75e0e842509b5bb4bee83e1d9ffe460e6ae"
+      },
+      "reviewed_line": 262,
+      "reason": "Resolution precedence for local definitions, imports and Kernel fallback is central to fidelity."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 17,
+        "column_end": 19,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.classify_resolved_unqualified",
+        "trigger": "if",
+        "context_sha256": "4b2f95f565a7c8a93bb34c9b126a39842257152779e314a195385d4c3ad4fc65"
+      },
+      "reviewed_line": 280,
+      "reason": "Resolution precedence for local definitions, imports and Kernel fallback is central to fidelity."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 32,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.classify_resolved_remote",
+        "trigger": "classify_resolved_remote",
+        "context_sha256": "746d88b9862f09dd647a421b9aae6dfef974df838e1255d5617f6adf9473c638"
+      },
+      "reviewed_line": 301,
+      "reason": "Explicit remote macro/function and lexical scope alternatives preserve classification precedence."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 21,
+        "column_end": 23,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.add_definition",
+        "trigger": "if",
+        "context_sha256": "96ce9d269019d9856ac9fb77164501ee395a2294fd81636efcdd004815945f9b"
+      },
+      "reviewed_line": 454,
+      "reason": "Definition head classification and arity expansion require nested shape checks."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 27,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function is too complex (cyclomatic complexity is 21, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.imported_resolution",
+        "trigger": "imported_resolution",
+        "context_sha256": "0a1a5438bcebbeb871fc5dff05c21edcd0c8756c62dee7b7a74d18cb019cc812"
+      },
+      "reviewed_line": 493,
+      "reason": "Imported module availability, permission filters, known source definitions and unknown fallback are distinct semantic cases."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/instrumentation/context.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Instrumentation.Context.imported_resolution",
+        "trigger": "if",
+        "context_sha256": "8a4773a5657b1ffc0e7ba9da6c925eb91d98c11094be756e1675c29a8cbdfc53"
+      },
+      "reviewed_line": 535,
+      "reason": "Imported module availability, permission filters, known source definitions and unknown fallback are distinct semantic cases."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/instrumentation/module_path.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumentation.ModulePath.relative_definition",
+        "trigger": "if",
+        "context_sha256": "3ef269f4fb306f7e0674dbea7e67b9a6825e39c45c6d810c13c20c8c0e6a7233"
+      },
+      "reviewed_line": 217,
+      "reason": "Preserve explicit relative versus absolute module path resolution and invalid path fallback."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CondStatements",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Cond statements should contain at least two conditions besides `true`, consider using `if` instead.",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "cond",
+        "context_sha256": "8edfab81896a0b24f234c5ec7c2b65cab1e54b2a0aa38a663c200c1956cc7bc6"
+      },
+      "reviewed_line": 371,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 15,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "if",
+        "context_sha256": "e5ad1d161aa33e310c21de4c70c2f85860589b925b50a8546bd67ef8d4947d98"
+      },
+      "reviewed_line": 378,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CondStatements",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Cond statements should contain at least two conditions besides `true`, consider using `if` instead.",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "cond",
+        "context_sha256": "553eac91800f785d5c2c1ec4cb18fe5dde2b920cdb2592c96d53ba74217edc19"
+      },
+      "reviewed_line": 393,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 15,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "if",
+        "context_sha256": "4abf373c360fa34941e858dcbe211b6dc34e053b77909480fefb24a5690caf1c"
+      },
+      "reviewed_line": 400,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 45,
+        "column_end": 47,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "fn",
+        "context_sha256": "79dc2ae615c0870296139dc02071fe565d721fbe857e0ffde933b9d39aaecfb7"
+      },
+      "reviewed_line": 578,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 41,
+        "column_end": 43,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "fn",
+        "context_sha256": "a1c3d6a006ec56a4166fab398adbdee3251326504a09219eee1f8096b5239818"
+      },
+      "reviewed_line": 702,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 39,
+        "column_end": 41,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.walk",
+        "trigger": "fn",
+        "context_sha256": "1398dd65c0e2f39572aeeecbc95863b1e1525a7b795654eb9c36cef09c8dba99"
+      },
+      "reviewed_line": 730,
+      "reason": "AST dispatch deliberately separates compile-time handling from runtime classification, then recognizes only supported lexical forms; keep semantic cases together."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 19,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.pipe_target",
+        "trigger": "pipe_target",
+        "context_sha256": "02c9cb7dfa9fb2da9db3aa2dad7c4dbee087f1b81c39a9b820ce6240ac4b3e55"
+      },
+      "reviewed_line": 891,
+      "reason": "Pipe target classification is a small explicit decision table for supported and opaque macro/function forms."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 19,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.pipe_target",
+        "trigger": "pipe_target",
+        "context_sha256": "60cfb3c213d189948993ac88bcab8d9d15c80bafabcb52b2e9b61e303a2bbc65"
+      },
+      "reviewed_line": 917,
+      "reason": "Pipe target classification is a small explicit decision table for supported and opaque macro/function forms."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function is too complex (cyclomatic complexity is 16, max is 9).",
+        "priority": 5,
+        "scope": "Hering.Instrumenter.walk_remote_call",
+        "trigger": "walk_remote_call",
+        "context_sha256": "078b5908867ed133b8b17444d03569ae791a3b12c3180928fb3dcdda93d4bce8"
+      },
+      "reviewed_line": 996,
+      "reason": "Keep compile-time decisions, opaque scopes, recognized Kernel macros and unknown macros in precedence order."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 15,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Instrumenter.compile_time_quote_state",
+        "trigger": "if",
+        "context_sha256": "ce583f11c3df3de0e8da3ef0c4e3e75cf22dad27327996657d7ee119cb7676d3"
+      },
+      "reviewed_line": 1724,
+      "reason": "Explicit quote scope state changes reflect different compile-time unquote behavior."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 27,
+        "filename": "lib/hering/instrumenter.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Instrumenter.parse_quote_options",
+        "trigger": "parse_quote_options",
+        "context_sha256": "b30286c270eb4f0c7c9d7c19d13ea1324e1bcdebdad33fe21728cfd149200e46"
+      },
+      "reviewed_line": 1831,
+      "reason": "Validate quote option pairs and explicit bind_quoted/unquote precedence without traversing unsupported shapes."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CondStatements",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Cond statements should contain at least two conditions besides `true`, consider using `if` instead.",
+        "priority": 4,
+        "scope": "Hering.LineCoverage.Reference.validate_manifest",
+        "trigger": "cond",
+        "context_sha256": "0a8e15058574f55fbed656cf4d1eb4869d21cf2283dbbf06ebafb276a3b9b034"
+      },
+      "reviewed_line": 60,
+      "reason": "Manifest shape and per-file/module checks precede acceptance; keep invalid manifest rejection explicit."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.LineCoverage.Reference.validate_manifest",
+        "trigger": "with",
+        "context_sha256": "1ac21c5fe9ab40eeb1e16f8658d6f408750939c5bbce9c9eeb37e45e995b620a"
+      },
+      "reviewed_line": 67,
+      "reason": "Manifest shape and per-file/module checks precede acceptance; keep invalid manifest rejection explicit."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 36,
+        "column_end": 38,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.LineCoverage.Reference.validate_manifest_files",
+        "trigger": "fn",
+        "context_sha256": "18a6cad95dddaa5d4414c1b9dc138c5239f1d2c8778bbb1141b41e3848b2e549"
+      },
+      "reviewed_line": 82,
+      "reason": "Check every source file for expected module evidence before reporting completeness."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.LineCoverage.Reference.beam_index",
+        "trigger": "if",
+        "context_sha256": "1f2326e6be5d46c66e03877516ac52105b93571000a82052d96b294175ef260e"
+      },
+      "reviewed_line": 171,
+      "reason": "Compile-info shape validation and relative source mapping belong to the same BEAM-index pass."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 38,
+        "column_end": 40,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.LineCoverage.Reference.collect",
+        "trigger": "fn",
+        "context_sha256": "debfe2872216abd2cad319db8de1388fd1df305ef6f28b97981f6649f9e952d1"
+      },
+      "reviewed_line": 192,
+      "reason": "Collect only mapped validated cover tuples before merging counts and module evidence."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 15,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.LineCoverage.Reference.analyse_calls",
+        "trigger": "if",
+        "context_sha256": "6816181ef3daafb49da80133e521ce82610b8c80b5f01e4ec46387a54e8882b1"
+      },
+      "reviewed_line": 219,
+      "reason": "Validate call tuple shape, line and nonnegative count before adding values; reject malformed evidence."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function is too complex (cyclomatic complexity is 12, max is 9).",
+        "priority": 3,
+        "scope": "Hering.LineCoverage.Reference.analyse_coverage",
+        "trigger": "analyse_coverage",
+        "context_sha256": "f34bf87858a0dfbab946f7b3fcf9fbb2675a0d8c85ea9ab1937f8d24dced1f83"
+      },
+      "reviewed_line": 233,
+      "reason": "Each OTP coverage tuple is validated against exact allowed outcome combinations; malformed evidence rejects the reference."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 13,
+        "column_end": 17,
+        "filename": "lib/hering/line_coverage/reference.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.LineCoverage.Reference.analyse_coverage",
+        "trigger": "cond",
+        "context_sha256": "42515393ed8a57dfdaa9e7bdd20e06e8a5c9f397d006023f96da881bd5084842"
+      },
+      "reviewed_line": 239,
+      "reason": "Each OTP coverage tuple is validated against exact allowed outcome combinations; malformed evidence rejects the reference."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CondStatements",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/merge.ex",
+        "message": "Cond statements should contain at least two conditions besides `true`, consider using `if` instead.",
+        "priority": 3,
+        "scope": "Hering.Merge.merge",
+        "trigger": "cond",
+        "context_sha256": "ba279dea7201a7ae53698beba490accc03951e3b2ad2c344a6e6a0f0cbf8340b"
+      },
+      "reviewed_line": 26,
+      "reason": "Empty input is explicitly rejected before the ordered validation and merge pipeline."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/merge.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Merge.validate_canonical_metadata",
+        "trigger": "try",
+        "context_sha256": "478f2926de7bd8ffe3cf73da6b3c8533b4bd9071e136045ef986048273726c4a"
+      },
+      "reviewed_line": 113,
+      "reason": "Explicit rescue covers canonical reconstruction and maps invalid report errors to the API error tuple."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 29,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Merge.validate_completeness",
+        "trigger": "validate_completeness",
+        "context_sha256": "c555b8b7df295de5195bd8fee366943f43438ea7aedc764c977eff91636a08e2"
+      },
+      "reviewed_line": 146,
+      "reason": "Invalid shape is rejected first, then exact metric keys, values and contradictions are checked in order."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.NegatedConditionsWithElse",
+        "column": 8,
+        "column_end": 11,
+        "filename": "lib/hering/merge.ex",
+        "message": "Avoid negated conditions in if-else blocks.",
+        "priority": 13,
+        "scope": "Hering.Merge.validate_completeness",
+        "trigger": "not",
+        "context_sha256": "d76f140478a5fef94ff275d1678aab1879947235ea51156c2d3499d9ebfed1a9"
+      },
+      "reviewed_line": 149,
+      "reason": "Invalid shape is rejected first, then exact metric keys, values and contradictions are checked in order."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 38,
+        "column_end": 40,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 3,
+        "scope": "Hering.Merge.validate_completeness",
+        "trigger": "fn",
+        "context_sha256": "b89622a2b079f2629043e83150a8a4d8a4af00ea982a56dd509809299c6f7b80"
+      },
+      "reviewed_line": 167,
+      "reason": "Invalid shape is rejected first, then exact metric keys, values and contradictions are checked in order."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Merge.validate_inventory",
+        "trigger": "if",
+        "context_sha256": "0a459ed35d0ead8e5e9c47af368d37879d42098c9cb6d90afcb340e49064a1b9"
+      },
+      "reviewed_line": 196,
+      "reason": "Keep validation and duplicate-ID detection in one early-halting reduction."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 29,
+        "column_end": 31,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Merge.merge_provenance",
+        "trigger": "fn",
+        "context_sha256": "cefa362615ab83a95adb179d6b958876ba71d7b7a8f7bb9e0ca133137ffe167d"
+      },
+      "reviewed_line": 242,
+      "reason": "All absent, mixed and mismatched provenance keys are distinct fail-closed outcomes."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 19,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Merge.merge_build",
+        "trigger": "merge_build",
+        "context_sha256": "cb773fb0dfd4370bd999eec3bc057d475b45f01a7718ffcdd7dc2e5aa0cc44b9"
+      },
+      "reviewed_line": 252,
+      "reason": "Distinguish legacy absence, mixed absence, field mismatch and digest mismatch while preserving validated metadata."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 33,
+        "column_end": 35,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 4).",
+        "priority": 3,
+        "scope": "Hering.Merge.merge_build",
+        "trigger": "fn",
+        "context_sha256": "7d3b13f6eaf128f1b448bfe3f845ac512a740e2ab2af0e4ad8de412aa375b5ba"
+      },
+      "reviewed_line": 280,
+      "reason": "Distinguish legacy absence, mixed absence, field mismatch and digest mismatch while preserving validated metadata."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 27,
+        "column_end": 29,
+        "filename": "lib/hering/merge.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Merge.merge_files",
+        "trigger": "fn",
+        "context_sha256": "461aa0ffb3e16cb9bd479934d1f3fda8ed88d62865a84f80dbb14ea5281c18f5"
+      },
+      "reviewed_line": 331,
+      "reason": "Sequence validation, file identity comparison and canonical sorting without accepting partial maps."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.MixAdapter.instrument_project",
+        "trigger": "try",
+        "context_sha256": "de0c6aeee18c4e2885ec3636a8ac3e37c31167500de32536f32bc37f7a9812d9"
+      },
+      "reviewed_line": 54,
+      "reason": "Explicit try documents the error conversion boundary for loading the instrumented project."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.MixAdapter.instrument_worker_project",
+        "trigger": "try",
+        "context_sha256": "d461d0440884d71afc0ca9c934eca6369278fea0779c02c61865c6dbb71a7e2d"
+      },
+      "reviewed_line": 107,
+      "reason": "Explicit try preserves the worker preparation error boundary."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 21,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 3,
+        "scope": "Hering.MixAdapter.finish_project",
+        "trigger": "finish_project",
+        "context_sha256": "0a33dfd32025a984d2f1c4144c98fe85edef9f1e9293d604c8c01caead9494e2"
+      },
+      "reviewed_line": 175,
+      "reason": "Finalize backend-specific evidence and report publication in one try/after that always stops state."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.MixAdapter.finish_project",
+        "trigger": "try",
+        "context_sha256": "4aecbe903ff470e888b38ac7a76220856d2b7fa696f2b3191abcdb366c3cecbe"
+      },
+      "reviewed_line": 176,
+      "reason": "Finalize backend-specific evidence and report publication in one try/after that always stops state."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 22,
+        "column_end": 24,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 2,
+        "scope": "Hering.MixAdapter.remap_original_app_dirs",
+        "trigger": "fn",
+        "context_sha256": "7b4c9e86e261dd3e00dfff90bdc3de1f8bc416ab88137f04903d15bbe72d6be6"
+      },
+      "reviewed_line": 542,
+      "reason": "Path checks guard the isolated BEAM copy and app-directory remap as one bounded operation."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 38,
+        "column_end": 40,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.MixAdapter.find_missing_module",
+        "trigger": "fn",
+        "context_sha256": "f9a45527e71f22f3607f44aff0ed97652f4699864f71984ef54cdc93dc387dcd"
+      },
+      "reviewed_line": 557,
+      "reason": "Nested enumeration intentionally locates the first missing module along with its source file."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 13,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.MixAdapter.instrument_sources",
+        "trigger": "if",
+        "context_sha256": "cb4d9cd279948cc807671c3fcfa682541904b9326dc41be255d9c665fce18e81"
+      },
+      "reviewed_line": 626,
+      "reason": "Single ordered reduction handles successful instrumentation, explicit runtime exclusion and fail-closed error."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/mix_adapter.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.MixAdapter.do_load",
+        "trigger": "try",
+        "context_sha256": "0cafb45a468261f6fc6b61474155f54a1de30a63e35e3e8beb603407415d14c3"
+      },
+      "reviewed_line": 693,
+      "reason": "Explicit try distinguishes compilation/load exceptions from ordinary returned load errors."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 21,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 11, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Report.build_identity",
+        "trigger": "build_identity",
+        "context_sha256": "ea6530f4b433a87ef94929bda35f63b4ce9251bf07c1a1c2dfcf3db92cecdb3e"
+      },
+      "reviewed_line": 136,
+      "reason": "Independent optional context construction and validation preserve the approved bounded fingerprint contract."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 15,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 19, max is 9).",
+        "priority": 5,
+        "scope": "Hering.Report.finalize",
+        "trigger": "finalize",
+        "context_sha256": "4d8977a164f84483ee406f75b38e80805a69ba136c0cf09a69e11a788b9d7691"
+      },
+      "reviewed_line": 386,
+      "reason": "Keep separate line-backend selection, observed hit merge, provenance and finalization in defined sequence."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 15,
+        "column_end": 19,
+        "filename": "lib/hering/report.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 5,
+        "scope": "Hering.Report.finalize",
+        "trigger": "case",
+        "context_sha256": "e7f69ea94114cdd13484853bcb1e3e829721b148990106f00f002d2b3205c6bb"
+      },
+      "reviewed_line": 416,
+      "reason": "Keep separate line-backend selection, observed hit merge, provenance and finalization in defined sequence."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/report.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Report.write",
+        "trigger": "try",
+        "context_sha256": "cf7cce46366b17c1a0a9f266fa0d76914f11f63c4c6317db0817b910207f0124"
+      },
+      "reviewed_line": 491,
+      "reason": "Explicit rescue converts encoding or write exceptions to the public error tuple."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 31,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Report.validate_summary_entry!",
+        "trigger": "validate_summary_entry!",
+        "context_sha256": "16cdb50d655f0d9ad8d275a7c0b5589dde5db64a0c1099d2c65f73bef1dbee0a"
+      },
+      "reviewed_line": 577,
+      "reason": "Explicit field shape and count validation with distinct errors protects canonical report invariants."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 32,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 13, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Report.compare_build_identities",
+        "trigger": "compare_build_identities",
+        "context_sha256": "0987cfa312e1a8fd8252504cd49235513f708916009201104c6429bc7324d36c"
+      },
+      "reviewed_line": 935,
+      "reason": "Prioritize unavailable/untracked evidence over field and fingerprint mismatch, preserving fail-closed diagnostics."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/report.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Report.verified_report",
+        "trigger": "try",
+        "context_sha256": "3e5ed805ec125626feef7ebf20356ee32f05d653f64b4fb7c56da4a6ba3651e7"
+      },
+      "reviewed_line": 991,
+      "reason": "Explicit exception boundary converts invalid canonical reports before source verification."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 15,
+        "filename": "lib/hering/report.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 4,
+        "scope": "Hering.Report.compare_scanned",
+        "trigger": "case",
+        "context_sha256": "012c37aa3b023671960c76a023a6503cd397136e86ea02593ab4abc387ba6cfe"
+      },
+      "reviewed_line": 1067,
+      "reason": "Reject extra/missing sources before verifying every expected hash in an early-halting reduction."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 16,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 19, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Report.scan_dir",
+        "trigger": "scan_dir",
+        "context_sha256": "ba51bb3fa84b387ebd324fbed965a63b572be504b88419f2b8c70c68d814ce87"
+      },
+      "reviewed_line": 1116,
+      "reason": "Directory walker retains explicit symlink, excluded path, file type and I/O error cases; do not refactor security boundary for a nesting score."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 21,
+        "column_end": 23,
+        "filename": "lib/hering/report.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 6).",
+        "priority": 4,
+        "scope": "Hering.Report.scan_dir",
+        "trigger": "if",
+        "context_sha256": "4ed5f01e9095046bae43f4f06ae0db68ef7081e4b48856bf878a8fc554d28639"
+      },
+      "reviewed_line": 1146,
+      "reason": "Directory walker retains explicit symlink, excluded path, file type and I/O error cases; do not refactor security boundary for a nesting score."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 24,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 18, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Report.normalize_scope!",
+        "trigger": "normalize_scope!",
+        "context_sha256": "290bc1482984cccf09b1be9a1dd2b25b77a7f8b44411a93265ed655471794576"
+      },
+      "reviewed_line": 1289,
+      "reason": "Scope normalization explicitly validates keys, paths, extensions, exclusions and mode combinations."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 17,
+        "filename": "lib/hering/report.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Report.normalize_runtime_build!",
+        "trigger": "unless",
+        "context_sha256": "582cb373a54b73f767563062ec42d439417db786b5f160c9bd5fb848154b08d3"
+      },
+      "reviewed_line": 1389,
+      "reason": "Validate exact runtime context keys and nonempty values, retaining unavailable handling."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 8,
+        "column_end": 31,
+        "filename": "lib/hering/report.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 3,
+        "scope": "Hering.Report.normalize_hering_build!",
+        "trigger": "normalize_hering_build!",
+        "context_sha256": "beaa3504dcab696b7bbd22fa375305e5215aef8977ae449c49db10f41eabe398"
+      },
+      "reviewed_line": 1405,
+      "reason": "Available/unavailable build context and exact field validation are intentional."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/report.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Report.current_project_mix_config",
+        "trigger": "try",
+        "context_sha256": "b0c2b78103149c448b7bcd664b6a2fabbf37f6ac44bc401248acce60f9ef5e42"
+      },
+      "reviewed_line": 1523,
+      "reason": "Explicit try documents optional Mix-context lookup and conservative fallback."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 15,
+        "filename": "lib/hering/report.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Report.normalize_build_elixirc_options",
+        "trigger": "case",
+        "context_sha256": "39ac0e5981019aac90213584fc01fb8eb72ace11da7127afdaa34519ce39c9c3"
+      },
+      "reviewed_line": 1646,
+      "reason": "Allowlisted option keys and valid values are required; unknown fields halt instead of silently accepting them."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/runtime.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Runtime.admit_writer",
+        "trigger": "try",
+        "context_sha256": "263a8f2841ec3a7394a0d3eebda1b3777f2327bd056217425bd78abcb01c46f4"
+      },
+      "reviewed_line": 226,
+      "reason": "Explicit rescue bounds ETS writer admission and translates table-loss errors."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/runtime.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Runtime.do_hit",
+        "trigger": "try",
+        "context_sha256": "6f7174c7195eb8ff494ba32c51636c14f77a1ae1b0dc53d351dd7642250397c0"
+      },
+      "reviewed_line": 265,
+      "reason": "Explicit rescue bounds one atomic ETS hit and retains domain-specific exception behavior."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/runtime.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Runtime.mark_table_invalid",
+        "trigger": "try",
+        "context_sha256": "46eb524d676feac2935059a6f7a19fbbe574ec35d003fbd0c86191697f17bf41"
+      },
+      "reviewed_line": 308,
+      "reason": "Explicit rescue marks invalid evidence when the ETS table may already be gone."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.Nesting",
+        "column": 11,
+        "column_end": 15,
+        "filename": "lib/hering/runtime/registry.ex",
+        "message": "Function body is nested too deep (max depth is 2, was 3).",
+        "priority": 3,
+        "scope": "Hering.Runtime.Registry.finalize",
+        "trigger": "case",
+        "context_sha256": "defdf535a86e61087b03b61a27686c0023ad66b0569a6edc5ff68c33946ab5a3"
+      },
+      "reviewed_line": 101,
+      "reason": "Claim, finalize and finish registry calls are ordered with each failure preserved."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/runtime/registry.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Runtime.Registry.call_registry",
+        "trigger": "try",
+        "context_sha256": "f2f594804dfbe8b1f7c52c064b72ea928a933aebe951fe7897b80ee0a344f5bf"
+      },
+      "reviewed_line": 116,
+      "reason": "Explicit catch translates GenServer exit into the registry-unavailable error contract."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.PreferImplicitTry",
+        "column": 5,
+        "column_end": 8,
+        "filename": "lib/hering/session.ex",
+        "message": "Prefer using an implicit `try` rather than explicit `try`.",
+        "priority": -7,
+        "scope": "Hering.Session.finish",
+        "trigger": "try",
+        "context_sha256": "2f9a44f2cf506b0fa943e8a7e60784ca6b690d7383e52ead767ffa74d5dac8c2"
+      },
+      "reviewed_line": 117,
+      "reason": "Explicit try/after retains fixture-session cleanup across all result paths."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 9,
+        "filename": "lib/hering/site.ex",
+        "message": "Function is too complex (cyclomatic complexity is 10, max is 9).",
+        "priority": 4,
+        "scope": "Hering.Site.id",
+        "trigger": "id",
+        "context_sha256": "755deced997c3a2146ec2e6b242c80ee4a5a8f980ea720abeb6a75cb20bac514"
+      },
+      "reviewed_line": 45,
+      "reason": "The guard validates kind, coordinates, ordinal and outcome; score reflects input contract rather than a complex algorithm."
+    },
+    {
+      "identity": {
+        "category": "readability",
+        "check": "Credo.Check.Readability.WithSingleClause",
+        "column": 5,
+        "column_end": 9,
+        "filename": "lib/hering/source_path.ex",
+        "message": "`with` contains only one <- clause and an `else` branch, consider using `case` instead",
+        "priority": 2,
+        "scope": "Hering.SourcePath.read_regular",
+        "trigger": "with",
+        "context_sha256": "e625648ba6c8e458b968ccdaf3b6275fd8a9ce8d16e24a74341a0b4a90881a6c"
+      },
+      "reviewed_line": 18,
+      "reason": "With pattern explicitly allows file reading only on regular lstat and distinguishes other success from error."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 5,
+        "column_end": 28,
+        "filename": "lib/mix/tasks/hering.baseline.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.Baseline.run",
+        "trigger": "Hering.Execution.Worker",
+        "context_sha256": "6da713657c04bc2d8b4affda1f6726b851ea86a132b4a808dc273cb513aa8a2f"
+      },
+      "reviewed_line": 9,
+      "reason": "Fully qualified Worker call distinguishes internal worker operations from the same-named Mix task."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 5,
+        "column_end": 28,
+        "filename": "lib/mix/tasks/hering.baseline.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.Baseline.run",
+        "trigger": "Hering.Execution.Worker",
+        "context_sha256": "f3f74dbdf0ae67550ff0a3e659273b5f158dad784dd1898606470276e69d9d00"
+      },
+      "reviewed_line": 10,
+      "reason": "Fully qualified Worker call distinguishes internal worker operations from the same-named Mix task."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 5,
+        "column_end": 28,
+        "filename": "lib/mix/tasks/hering.baseline.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.Baseline.run",
+        "trigger": "Hering.Execution.Worker",
+        "context_sha256": "33384609cb67facd31b0d52adc262f845da433699a8475acfdcc123683a028c9"
+      },
+      "reviewed_line": 16,
+      "reason": "Fully qualified Worker call distinguishes internal worker operations from the same-named Mix task."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 7,
+        "column_end": 30,
+        "filename": "lib/mix/tasks/hering.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.run",
+        "trigger": "Hering.Execution.Worker",
+        "context_sha256": "c90ccc3ca1f444c4b09453a535d959a74e0f048aef6ad7a28f0692bf47d22f8f"
+      },
+      "reviewed_line": 45,
+      "reason": "Fully qualified Worker call makes controller/worker dispatch explicit in the Mix task."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 16,
+        "column_end": 39,
+        "filename": "lib/mix/tasks/hering.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.run",
+        "trigger": "Hering.Execution.Worker",
+        "context_sha256": "e4f3d0a355772f36f990ab9d97f3cd911ccf77992c3c864a71cf826609ea1c0e"
+      },
+      "reviewed_line": 47,
+      "reason": "Fully qualified Worker call makes controller/worker dispatch explicit in the Mix task."
+    },
+    {
+      "identity": {
+        "category": "refactor",
+        "check": "Credo.Check.Refactor.CyclomaticComplexity",
+        "column": 7,
+        "column_end": 10,
+        "filename": "lib/mix/tasks/hering.gate.ex",
+        "message": "Function is too complex (cyclomatic complexity is 17, max is 9).",
+        "priority": 3,
+        "scope": "Mix.Tasks.Hering.Gate.run",
+        "trigger": "run",
+        "context_sha256": "060f1bb233a1d902ef6a8f34130741e58bce1619d912e833e98a17c5c13531ae"
+      },
+      "reviewed_line": 45,
+      "reason": "CLI validation and policy construction preserve explicit option requirements and status mapping."
+    },
+    {
+      "identity": {
+        "category": "design",
+        "check": "Credo.Check.Design.AliasUsage",
+        "column": 14,
+        "column_end": 32,
+        "filename": "lib/mix/tasks/hering.html.ex",
+        "message": "Nested modules could be aliased at the top of the invoking module.",
+        "priority": -8,
+        "scope": "Mix.Tasks.Hering.Html.run",
+        "trigger": "Hering.Export.Html",
+        "context_sha256": "b73f420a40a11bd1e295f50721ed44d4de486695a74d98fbbeafefb7e1903933"
+      },
+      "reviewed_line": 35,
+      "reason": "Fully qualified exporter name prevents confusion with the identically named Mix task."
+    }
+  ]
+}

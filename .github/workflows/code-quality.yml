@@ -26,9 +26,13 @@ jobs:
         run: |
           mix local.hex --force
           mix escript.install hex credo 1.7.19 --force
+      - name: Test review matching
+        run: python3 -m unittest discover -s harness -p test_check_credo.py
       - name: Analyze production Elixir code
         run: |
-          "$HOME/.mix/escripts/credo" suggest --strict --format json
+          status=0
+          "$HOME/.mix/escripts/credo" suggest --strict --format json > "$RUNNER_TEMP/credo.json" || status=$?
+          python3 harness/check_credo.py "$RUNNER_TEMP/credo.json" .credo-review.json "$status"
 
   sobelow:
     name: Sobelow
