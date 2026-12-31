@@ -395,6 +395,141 @@ defmodule Hering.MixIntegrationTest do
     assert function_sites(report) == expected_function_sites()
   end
 
+  test "separate reference line stays complete when Hering reports AST statement unsupported" do
+    dir = new_project("separate_line_ast_unsupported")
+
+    write!(dir, "lib/hering_demo/default_arg.ex", """
+    defmodule HeringDemo.DefaultArg do
+      def greet(name \\\\ String.upcase("issue54")) do
+        if name == "ISSUE54", do: :matched, else: :other
+      end
+    end
+    """)
+
+    write!(dir, "test/default_arg_test.exs", """
+    defmodule HeringDemo.DefaultArgTest do
+      use ExUnit.Case, async: true
+
+      test "greet" do
+        assert HeringDemo.DefaultArg.greet("ISSUE54") == :matched
+        assert HeringDemo.DefaultArg.greet("other") == :other
+      end
+    end
+    """)
+
+    {_compile_output, 0} = mix(dir, ["compile"], env: [{"MIX_ENV", "test"}])
+    {output, status} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+    assert status == 0, output
+
+    report = report!(dir)
+
+    assert report["completeness"]["line"] == "complete"
+    assert report["completeness"]["statement"] == "incomplete"
+
+    assert Enum.any?(
+             report["unsupported"],
+             &(&1["kind"] == "statement" and &1["file"] == "lib/hering_demo/default_arg.ex")
+           )
+
+    assert report["provenance"]["instrumentation"]["config"]["line_backend"] ==
+             "otp_cover_separate_run"
+
+    assert {:ok, gate} =
+             Hering.Gate.evaluate(report, %{
+               thresholds: %{"line" => "50"},
+               required: ["line"],
+               strict_unsupported: false
+             })
+
+    assert gate["metrics"]["line"]["passed"]
+
+    assert {:error, strict_gate} =
+             Hering.Gate.evaluate(report, %{
+               thresholds: %{"line" => "50"},
+               required: ["line"],
+               strict_unsupported: true
+             })
+
+    assert strict_gate["metrics"]["line"]["passed"]
+
+    assert Enum.any?(
+             strict_gate["failures"],
+             &(&1["metric"] == "statement" and &1["reason"] == "unsupported_coverage")
+           )
+  end
+
+  test "separate reference line stays complete when Hering active writer downgrades AST metrics" do
+    dir = new_project("separate_line_active_writer")
+
+    write!(dir, "lib/hering_demo/linger.ex", """
+    defmodule HeringDemo.Linger do
+      def touch do
+        if 1 == 1 do
+          :ok
+        else
+          :no
+        end
+      end
+    end
+    """)
+
+    write!(dir, "test/active_writer_test.exs", """
+    defmodule HeringDemo.ActiveWriterTest do
+      use ExUnit.Case, async: false
+
+      test "leaves a known writer active at finalization" do
+        parent = self()
+
+        spawn(fn ->
+          HeringDemo.Linger.touch()
+          send(parent, :touched)
+          Process.sleep(:infinity)
+        end)
+
+        assert_receive :touched, 1_000
+      end
+    end
+    """)
+
+    {_compile_output, 0} = mix(dir, ["compile"], env: [{"MIX_ENV", "test"}])
+    {output, status} = mix(dir, ["hering"], env: [{"MIX_ENV", "test"}])
+    assert status == 0, output
+    assert output =~ "active writer process"
+
+    report = report!(dir)
+
+    assert report["completeness"] == %{
+             "line" => "complete",
+             "statement" => "incomplete",
+             "function" => "incomplete",
+             "branch" => "incomplete",
+             "condition" => "incomplete"
+           }
+
+    assert report["unsupported"] == []
+
+    assert {:ok, gate} =
+             Hering.Gate.evaluate(report, %{
+               thresholds: %{"line" => "1"},
+               required: ["line"],
+               strict_unsupported: false
+             })
+
+    assert gate["metrics"]["line"]["passed"]
+
+    assert {:error, strict_gate} =
+             Hering.Gate.evaluate(report, %{
+               thresholds: %{"line" => "1"},
+               required: ["line"],
+               strict_unsupported: true
+             })
+
+    assert strict_gate["metrics"]["line"]["passed"]
+
+    assert Enum.sort(Enum.map(strict_gate["failures"], & &1["metric"])) ==
+             ~w(branch condition function statement)
+  end
+
   test "differing baseline and worker test results publish no combined report" do
     dir = new_project("separate_result_mismatch")
 
@@ -752,6 +887,55 @@ defmodule Hering.MixIntegrationTest do
       assert_raise Mix.Error, ~r/finaliz/i, fn ->
         Hering.MixAdapter.finish_project(state, output: out, announce: false)
       end
+    end
+
+    test "finish_project does not claim reference line complete without explicit evidence" do
+      file = "test/fixtures/wp24_adapter.ex"
+
+      line_sites = [
+        %{
+          "id" => Hering.Site.id("line", file, 1, 1, nil),
+          "file" => file,
+          "line" => 1,
+          "column" => 1,
+          "kind" => "line",
+          "outcome" => nil,
+          "hits" => 0
+        }
+      ]
+
+      token = "wp24-adapter-reference-unknown-#{System.unique_integer([:positive])}"
+      {state, [module]} = adapter_state(token, @wp24_source)
+      out = out_dir("reference_unknown")
+
+      assert apply(module, :run, [:simple]) == :simple_done
+
+      assert {:ok, report, _path} =
+               Hering.MixAdapter.finish_project(state,
+                 output: out,
+                 announce: false,
+                 line_sites: line_sites
+               )
+
+      assert report["completeness"]["line"] == "unknown"
+
+      token = "wp24-adapter-reference-complete-#{System.unique_integer([:positive])}"
+      {state, [module]} = adapter_state(token, @wp24_source)
+      out = out_dir("reference_complete")
+
+      assert apply(module, :run, [:simple]) == :simple_done
+
+      assert {:ok, report, _path} =
+               Hering.MixAdapter.finish_project(state,
+                 output: out,
+                 announce: false,
+                 line_sites: line_sites,
+                 line_completeness: "complete",
+                 instrumentation:
+                   Hering.Report.instrumentation_identity(:separate_cover_reference)
+               )
+
+      assert report["completeness"]["line"] == "complete"
     end
 
     test "finish_project refuses to publish on invalidated evidence" do

@@ -1,14 +1,21 @@
-# ADR 0007: Backend-specific line completeness evaluation
+# ADR 0007: Backend-specific line completeness
 
-- Status: **proposed — owner decision required before any completeness
-  computation, policy or schema change.** No production behavior is changed by
-  this decision record.
+- Status: **accepted — Option 1 selected by owner.** Implemented in this
+  change without report-schema change; legacy adapter/session behavior and
+  strict gate policy remain unchanged.
 - Date: 2026-12-31
-- Scope: evaluation for issue #54 at commit `9896b6c`; no production, schema,
-  gate-policy or dependency change.
-- Evidence (ignored): `.hering/evidence/issue54.md` and the three reproduced
-  fixture projects/reports under `.hering/evidence/issue54/` (commands and
-  observed values are recorded in the evidence note).
+- Scope: issue #54 evaluation and implementation at commit `9896b6c`;
+  prerequisites #52 (same source manifest) and #53 (normal run completion) are
+  merged.
+- Decisions: reference evidence is validated against the complete report
+  manifest; missing/unverifiable reference accounting fails closed with no
+  report; the separate-reference `line` metric is not downgraded by Hering AST
+  `unsupported`/`excluded` metadata or live Hering writers; legacy
+  adapter/session path still marks all five metrics incomplete on active
+  writers and keeps statement-derived line completeness.
+- Evidence (ignored): `.hering/evidence/issue54.md` and the reproduced fixture
+  projects/reports under `.hering/evidence/issue54/` (commands and observed
+  values are recorded in the evidence note).
 
 ## Question
 
@@ -161,13 +168,38 @@ claims and line-only gate failures even when the independent reference line
 measurement is valid; the misleading `excluded kind=line` and strict coupling
 remain.
 
-## Owner decision requested
+## Implementation (Option 1, accepted)
 
-1. Choose Option 1 (recommended), Option 2 or Option 3.
+- `Hering.LineCoverage.Reference.evidence/3` returns the canonical line sites
+  plus the reference module→project-relative-file mapping;
+  `Reference.validate_manifest/3` requires every manifest file and expected
+  module to be accounted for by that reference mapping and rejects missing or
+  mismatched modules. The controller stages this evidence and the worker fails
+  closed with no report when it is unavailable or does not account for the
+  manifest.
+- `Worker.reference_line_data/2` now derives `line = "complete"` only from
+  validated reference accounting (with the source-manifest and completion
+  guarantees from #52/#53 already enforced before report finalization).
+- `MixAdapter.finish_project/2` accepts explicit `:line_completeness` for
+  reference line sites and defaults to `"unknown"` when omitted, so a
+  non-empty site list never implies `"complete"`. Legacy calls without
+  `:line_sites` keep the previous statement-derived completeness calculation.
+- `Report.finalize/2` / `mark_active_writers/2` preserve the explicit
+  reference `line` completeness while downgrading
+  statement/function/branch/condition on active writers; legacy finalization
+  still marks all five metrics `incomplete`.
+- Regression coverage: `test/hering/line_coverage_reference_test.exs`,
+  `test/hering/report_test.exs` (legacy and reference active writers),
+  `test/integration/mix_test.exs` (AST default-argument unsupported and active
+  writer standalone runs, explicit line-completeness finalization).
+
+## Owner decision requested (recorded before implementation)
+
+1. Choose Option 1 (recommended), Option 2 or Option 3. **Selected: Option 1.**
 2. If Option 1: confirm that implementation should wait for #52 (same source
    manifest) and #53 (normal baseline/worker completion) before claiming
-   `line = "complete"`.
+   `line = "complete"`. **#52/#53 merged before implementation.**
 3. If Option 1: choose fail-closed no-report versus `line = "unknown"` when a
    valid reference result does not account for a manifest module/file.
-
-No code, schema or policy change is made until this decision is recorded.
+   **Selected: fail closed with no report** (the `MixAdapter` fallback for
+   unaccompanied site lists remains `"unknown"`).

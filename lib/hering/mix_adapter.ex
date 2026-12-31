@@ -165,6 +165,9 @@ defmodule Hering.MixAdapter do
     * `:announce` - whether to print the report path (default `true`)
     * `:line_sites` - owner-approved separate `:cover` reference line sites
       (replaces Hering's derived line sites; the four other metrics unchanged)
+    * `:line_completeness` - explicit completeness value for `:line_sites`
+      (`"complete"`, `"incomplete"` or `"unknown"`); defaults to `"unknown"`
+      because reference line sites alone are not completeness evidence
     * `:instrumentation` - instrumentation identity for the selected line
       measurement origin
   """
@@ -176,15 +179,11 @@ defmodule Hering.MixAdapter do
           completeness = Map.get(state, :completeness, default_adapter_completeness())
 
           line_sites = Keyword.get(opts, :line_sites)
+          line_completeness = Keyword.get(opts, :line_completeness, "unknown")
           instrumentation = Keyword.get(opts, :instrumentation)
 
           completeness =
             if is_list(line_sites) do
-              line_completeness =
-                if Enum.any?(state.unsupported, &(&1["kind"] in ["line", "statement"])),
-                  do: "incomplete",
-                  else: "complete"
-
               Map.put(completeness, "line", line_completeness)
             else
               completeness
@@ -344,11 +343,20 @@ defmodule Hering.MixAdapter do
       sites: Enum.flat_map(prepared.instrumented, & &1.sites),
       unsupported: Enum.flat_map(prepared.instrumented, & &1.unsupported),
       files: Enum.map(prepared.sources, & &1.file_entry),
+      manifest_modules: manifest_modules(prepared.instrumented ++ prepared.uninstrumented),
       excluded: prepared.excluded,
       scope: prepared.scope,
       build: Map.get(prepared, :build),
       completeness: aggregate_completeness(prepared.instrumented, prepared.excluded)
     }
+  end
+
+  defp manifest_modules(sources) do
+    Enum.reduce(sources, %{}, fn source, acc ->
+      Enum.reduce(source.modules, acc, fn module, acc ->
+        Map.put(acc, Atom.to_string(module), source.rel)
+      end)
+    end)
   end
 
   defp aggregate_completeness(instrumented, excluded) do

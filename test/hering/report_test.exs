@@ -1,6 +1,8 @@
 defmodule Hering.ReportTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureIO
+
   alias Hering.{MixAdapter, Report, Runtime, Session, Site}
 
   @demo_file %{"path" => "lib/demo.ex", "sha256" => String.duplicate("a", 64)}
@@ -938,6 +940,60 @@ defmodule Hering.ReportTest do
       after
         Runtime.stop(run)
       end
+    end
+
+    test "active writers mark all five metrics incomplete for legacy finalization" do
+      parent = self()
+
+      capture_io(:stderr, fn ->
+        report =
+          Report.finalize([@demo_file], [], [], [], @complete_build_metrics, %{},
+            active_writers: [self()]
+          )
+
+        send(parent, {:report, report})
+      end)
+
+      assert_received {:report, report}
+
+      assert report["completeness"] ==
+               Map.new(~w(line statement function branch condition), &{&1, "incomplete"})
+    end
+
+    test "active writers preserve separate reference line completeness" do
+      line_sites = [
+        %{
+          "id" => Site.id("line", "lib/demo.ex", 3, 1, nil),
+          "file" => "lib/demo.ex",
+          "line" => 3,
+          "column" => 1,
+          "kind" => "line",
+          "outcome" => nil,
+          "hits" => 1
+        }
+      ]
+
+      parent = self()
+
+      capture_io(:stderr, fn ->
+        report =
+          Report.finalize([@demo_file], [], [], [], @complete_build_metrics, %{},
+            active_writers: [self()],
+            line_sites: line_sites
+          )
+
+        send(parent, {:report, report})
+      end)
+
+      assert_received {:report, report}
+
+      assert report["completeness"] == %{
+               "line" => "complete",
+               "statement" => "incomplete",
+               "function" => "incomplete",
+               "branch" => "incomplete",
+               "condition" => "incomplete"
+             }
     end
 
     test "derive_line_hits sums statement hits per file and line" do
