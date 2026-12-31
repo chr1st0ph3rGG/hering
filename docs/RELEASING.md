@@ -33,11 +33,12 @@ criteria or rerun the opt-in ecosystem benchmark.
 2. Enter the exact version from mix.exs. Leave **publish** unchecked for a
    release rehearsal, or select it after owner acceptance.
 3. The workflow reuses the ordinary CI matrix, builds the docs and package,
-   checks the Hex dry run, and smoke-tests the unpacked package from a
-   new Mix project. It exposes preview artifacts even without credentials.
+   and smoke-tests the unpacked package from a new Mix project. It exposes
+   preview artifacts without credentials. Hex 2.8 requires authentication
+   even for the publish dry run, so previews use `mix hex.build` only.
 4. Only when publishing was selected and all jobs succeeded does the
-   environment-protected publish job use the Hex secret. It publishes
-   package and docs together. If Hex stages the release, use its approval
+   environment-protected publish job use the Hex secret. It runs the
+   authenticated publish dry run, then publishes package and docs together. If Hex stages the release, use its approval
    link from the job log promptly; the job waits for approval.
 5. The GitHub tag and release are created only after successful Hex publish.
    GitHub automatically generates release notes.
