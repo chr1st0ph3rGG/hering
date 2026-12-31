@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "runtime": {
+    "elixir": "1.20.5",
+    "otp": "28",
+    "erts": "16.4.0.10"
+  },
+  "reviews": [
+    {
+      "file": "lib/hering/diff.ex",
+      "source_sha256": "c0d574b84c2a5d6253345c9e7bc1784e3b3e4983b609ac3f7e5f106cec71f215",
+      "functions": [
+        "Hering.Diff.literal_token_lines/1"
+      ],
+      "reason": "Private tokenizer metadata shape checks are deliberately conservative across supported versions; no explicit false pattern in the function."
+    },
+    {
+      "file": "lib/hering/instrumentation/context.ex",
+      "source_sha256": "25711168555d576fe2cc3e19b356a8500fe0d66fc02ff9cb9da8d050f02f062f",
+      "functions": [
+        "Hering.Instrumentation.Context.apply_directive/2",
+        "Hering.Instrumentation.Context.apply_require/3",
+        "Hering.Instrumentation.Context.scan/3"
+      ],
+      "reason": "Defensive atom/resolution checks preserve lexical scope safety for unexpected AST or resolution values; no explicit false pattern in these functions."
+    },
+    {
+      "file": "lib/hering/instrumentation/module_path.ex",
+      "source_sha256": "52adbe1618bc59c1cad876caaad132e32e7998ce320cf2c5b8e74c48cabd6167",
+      "functions": [
+        "Hering.Instrumentation.ModulePath.collect_modules/3"
+      ],
+      "reason": "Module collection keeps the explicit atom/non-nil checks before inventory changes; no explicit false pattern in the function."
+    }
+  ]
+}
