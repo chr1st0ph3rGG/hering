@@ -55,7 +55,10 @@ jobs:
       - name: Prepare docs and package
         run: |
           mix local.hex --force
-          mix deps.get
+          mix escript.install hex ex_doc 0.40.5 --force
+          export PATH="$HOME/.mix/escripts:$PATH"
+          echo "$HOME/.mix/escripts" >> "$GITHUB_PATH"
+          test ! -e mix.lock
           mix docs
           test -s doc/index.html
           mix hex.build
@@ -134,7 +137,10 @@ jobs:
       - name: Prepare release
         run: |
           mix local.hex --force
-          mix deps.get
+          mix escript.install hex ex_doc 0.40.5 --force
+          export PATH="$HOME/.mix/escripts:$PATH"
+          echo "$HOME/.mix/escripts" >> "$GITHUB_PATH"
+          test ! -e mix.lock
           mix docs
           mix hex.build
       - name: Publish package and HexDocs
