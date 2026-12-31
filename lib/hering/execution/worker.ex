@@ -108,6 +108,19 @@ defmodule Hering.Execution.Worker do
           {String.to_charlist(@suite_seed_env), String.to_charlist(Integer.to_string(seed))}
         ]
 
+        # When the reference runs in the project's normal default build tree,
+        # do not leak the controller's MIX_BUILD_PATH into user tests: nested
+        # `mix` commands in tests must use their own project builds. The
+        # default build path resolves to baseline_build_dir anyway.
+        default_build_dir = Path.join([Path.expand(root), "_build", "test"])
+
+        baseline_env =
+          if Path.expand(baseline_build_dir) == default_build_dir do
+            Enum.reject(baseline_env, fn {key, _value} -> key == ~c"MIX_BUILD_PATH" end)
+          else
+            baseline_env
+          end
+
         worker_env = [
           {String.to_charlist(@worker_env), ~c"1"},
           {String.to_charlist(@run_id_env), String.to_charlist(run_id)},
@@ -571,11 +584,33 @@ defmodule Hering.Execution.Worker do
         Mix.raise("Hering baseline and worker test results are unavailable; no report published")
 
       baseline != worker ->
-        Mix.raise("Hering baseline and worker test results differ; no report published")
+        differing = result_differences(baseline, worker)
+        suffix = if differing == [], do: "", else: " (#{Enum.join(differing, ", ")})"
+        Mix.raise("Hering baseline and worker test results differ#{suffix}; no report published")
 
       true ->
         :ok
     end
+  end
+
+  defp result_differences(baseline, worker) do
+    base_tests = Map.new(Map.get(baseline, "tests", []), &{&1["id"], &1["outcome"]})
+    worker_tests = Map.new(Map.get(worker, "tests", []), &{&1["id"], &1["outcome"]})
+
+    ids =
+      (Map.keys(base_tests) ++ Map.keys(worker_tests))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    ids
+    |> Enum.filter(fn id -> Map.get(base_tests, id) != Map.get(worker_tests, id) end)
+    |> Enum.take(5)
+    |> Enum.map(fn id -> "#{id}: #{base_tests[id]} vs #{worker_tests[id]}" end)
+    |> then(fn details ->
+      if map_size(base_tests) != map_size(worker_tests) or length(ids) > 5,
+        do: details ++ ["#{length(ids)} differing ids total"],
+        else: details
+    end)
   end
 
   defp reference_line_data(stage_dir, files) do
