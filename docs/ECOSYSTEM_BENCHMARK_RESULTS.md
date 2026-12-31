@@ -237,11 +237,17 @@ multi-run stability claim.
 - Mapping/oracle validation errors: **0** on every pair; no covered/uncovered
   disagreement on any valid pair; no native-only lines outside
   `src/plug_multipart.erl`.
-- Because required Plug comparisons fail or are inconclusive, WP40 line-parity
-  acceptance is **not met** and no complete-parity/Hex release claim is made.
-  Resolving Plug requires an explicit owner decision on erlang-source scope
-  (`src/*.erl` in the canonical report) and on exact call-count semantics for
-  nondeterministic separate test executions.
+- Because required Plug comparisons fail or are inconclusive, no complete
+  cross-project line-parity claim is made. Owner decision (recorded
+  2026-12-31):
+  - The Elixir source-manifest scope is retained; Erlang support is not part
+    of v0.1.0.
+  - Exact call-count parity is documented for the successfully verified
+    deterministic test suites (Decimal, Jason, NimbleParsec).
+  - Matching covered/uncovered status on nondeterministic runs is recorded as
+    observed evidence, not a general guarantee.
+  - The flaky run without a report is accepted as correct fail-closed
+    behavior.
 - Existing four non-line metrics remain unchanged; ordinary release gates on
   this candidate pass on both runtime pairs (format, warnings-as-errors
   compile, `mix test`, harness self/verify, `mix hering`, `mix hering.html`,

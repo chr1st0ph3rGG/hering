@@ -197,9 +197,13 @@ Other limitations:
 - Standalone `mix hering` runs the test suite twice (reference and worker), and
   its line metric is limited to Elixir source files in the report manifest;
   `src/*.erl` and external modules measured by `:cover` are outside the report.
-- Exact line call counts are not guaranteed to match between the two separate
-  test executions when the suite itself is nondeterministic; line inventory and
-  covered/uncovered status still must agree. Differing test result sets,
+  Erlang support is not part of v0.1.0.
+- For the successfully verified deterministic suites (Decimal, Jason,
+  NimbleParsec), exact line inventories, call counts and covered/uncovered
+  status match the unmodified `:cover` reference. For nondeterministic suites,
+  the separate test executions can differ in exact call counts; matching
+  covered/uncovered status in the measured WP40.4 runs is recorded as observed
+  evidence, not a general guarantee. Differing test result sets,
   source-manifest changes or abnormal worker exits fail the run with no report.
 - Join measured tasks before finalization; known live writers make the Hering
   statement/function/branch/condition evidence incomplete (the already finalized
@@ -221,13 +225,14 @@ Other limitations:
   fingerprint (runtime, tool/dependency and allowlisted compile config); env
   vars, toolchain and other external compile-time inputs remain untracked.
 
-Line-parity evidence (WP40.4, commit `31eabae`) passed all 18 repetition pairs
-for Decimal, Jason and NimbleParsec. Plug does not pass: 137
-`src/plug_multipart.erl` lines are outside the Elixir manifest, 0–4 Elixir lines
-per valid repetition differ only in exact call counts between the separate
-nondeterministic runs (covered/uncovered still agrees), and one Elixir 1.20.5
-repetition was inconclusive after an upstream flaky test produced differing
-results and no report. No complete cross-project line parity is claimed.
+Line-parity evidence (WP40.4, commit `31eabae`): all 18 repetition pairs for
+Decimal, Jason and NimbleParsec matched exactly. Plug is not fully verified:
+137 `src/plug_multipart.erl` lines are outside the Elixir manifest and Erlang
+support is not part of v0.1.0; 0–4 Elixir lines per valid repetition differed
+only in exact call counts between the separate nondeterministic runs
+(covered/uncovered status agreed); and one Elixir 1.20.5 repetition was
+inconclusive after an upstream flaky test produced differing results, correctly
+publishing no report. No complete cross-project line parity is claimed.
 
 Full details: [Support matrix](docs/SUPPORT.md) and
 [compiler decision](docs/adr/0004-compiler-assisted-instrumentation.md).
