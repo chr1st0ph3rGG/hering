@@ -254,6 +254,7 @@ worker overhead, from commit `05699df`, not the current revision.
 [Support](docs/SUPPORT.md) · [Agent integration](docs/AGENT_INTEGRATION.md) ·
 [Specification](docs/SPEC.md) · [Architecture](docs/adr/0001-instrumentation.md) ·
 [Contributing](AGENTS.md) · [Issues](https://github.com/chr1st0ph3rGG/hering/issues) ·
+[Code quality and security](docs/CODE_QUALITY.md) ·
 [Historical development plans](docs/superpowers/plans/README.md)
 
 The name is a nod to [Istanbul](https://istanbul.js.org/), Denmark's textile
