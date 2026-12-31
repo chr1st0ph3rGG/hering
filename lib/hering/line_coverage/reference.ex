@@ -64,9 +64,8 @@ defmodule Hering.LineCoverage.Reference do
       true ->
         case expected do
           {:ok, expected} ->
-            with :ok <- validate_manifest_files(paths, expected),
-                 :ok <- validate_reference_modules(expected, reference_modules) do
-              :ok
+            with :ok <- validate_manifest_files(paths, expected) do
+              validate_reference_modules(expected, reference_modules)
             end
 
           {:error, reason} ->

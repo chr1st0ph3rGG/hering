@@ -134,9 +134,8 @@ defmodule Hering.Gate do
     base_result =
       cond do
         policy.source_root != nil and policy.snapshot != nil ->
-          with :ok <- Report.verify_sources(report, policy.source_root),
-               :ok <- Report.verify_snapshot(report, policy.snapshot) do
-            :ok
+          with :ok <- Report.verify_sources(report, policy.source_root) do
+            Report.verify_snapshot(report, policy.snapshot)
           end
 
         policy.source_root != nil ->

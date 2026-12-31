@@ -210,9 +210,10 @@ defmodule Hering.Merge do
   end
 
   defp validate_site(%{"id" => id, "hits" => hits}) when is_binary(id) and id != "" do
-    cond do
-      not is_integer(hits) or hits < 0 -> {:error, {:invalid_hits, id, hits}}
-      true -> {:ok, id}
+    if is_integer(hits) and hits >= 0 do
+      {:ok, id}
+    else
+      {:error, {:invalid_hits, id, hits}}
     end
   end
 

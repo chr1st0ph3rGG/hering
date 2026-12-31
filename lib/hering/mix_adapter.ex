@@ -19,8 +19,8 @@ defmodule Hering.MixAdapter do
   same-module runs. Strict isolated execution should use `mix hering`.
   """
 
-  alias Hering.{Instrumenter, Report, Runtime}
   alias Hering.Instrumentation.Context
+  alias Hering.{Instrumenter, Report, Runtime}
 
   @doc """
   Mix `test_coverage` tool entry point (`mix test --cover`).
@@ -562,7 +562,9 @@ defmodule Hering.MixAdapter do
   end
 
   defp restore_compiler_option(previous) do
-    Code.compiler_options(ignore_module_conflict: Map.get(previous, :ignore_module_conflict, false))
+    Code.compiler_options(
+      ignore_module_conflict: Map.get(previous, :ignore_module_conflict, false)
+    )
   end
 
   # --- Source collection ------------------------------------------------
