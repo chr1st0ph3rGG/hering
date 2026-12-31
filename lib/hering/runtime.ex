@@ -136,7 +136,10 @@ defmodule Hering.Runtime do
           try do
             :ets.tab2list(table)
           rescue
-            ArgumentError -> raise ArgumentError, "Hering runtime is stopped or closed"
+            ArgumentError ->
+              # Translate ETS lifecycle failures to the documented Hering runtime error.
+              # credo:disable-for-next-line Credo.Check.Warning.RaiseInsideRescue
+              raise ArgumentError, "Hering runtime is stopped or closed"
           end
 
         for {id, hits} <- counts, is_binary(id), into: %{}, do: {id, hits}
@@ -265,8 +268,12 @@ defmodule Hering.Runtime do
     rescue
       ArgumentError ->
         if :ets.info(table) == :undefined do
+          # Deliberately distinguish a closed table from an unknown site.
+          # credo:disable-for-next-line Credo.Check.Warning.RaiseInsideRescue
           raise ArgumentError, "Hering runtime is stopped or closed"
         else
+          # Translate the ETS error to the public unknown-site error.
+          # credo:disable-for-next-line Credo.Check.Warning.RaiseInsideRescue
           raise ArgumentError, "unknown site id: #{inspect(id)}"
         end
     end
@@ -325,6 +332,8 @@ defmodule Hering.Runtime do
     end
   rescue
     ArgumentError ->
+      # Present the stable lifecycle error instead of leaking ETS internals.
+      # credo:disable-for-next-line Credo.Check.Warning.RaiseInsideRescue
       raise ArgumentError, "Hering runtime is stopped, closed or invalidated"
   end
 

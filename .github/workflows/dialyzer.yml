@@ -29,12 +29,17 @@ jobs:
         run: |
           elixir_libs="$(elixir -e 'IO.puts(Path.dirname(to_string(:code.lib_dir(:elixir))))')"
           echo "ERL_LIBS=$elixir_libs" >> "$GITHUB_ENV"
+      - name: Compile Hex with debug information for the PLT
+        run: |
+          git clone --quiet --depth 1 --branch v2.8.0 https://github.com/hexpm/hex.git "$RUNNER_TEMP/hex-source"
+          test "$(git -C "$RUNNER_TEMP/hex-source" rev-parse HEAD)" = "a0e90d9519aebef0bc49b679a8caa9869e76b1e3"
+          cd "$RUNNER_TEMP/hex-source"
+          MIX_ENV=dev mix compile
       - name: Build library PLT
         run: |
-          # Mix calls Hex from its installed archive, which is not on OTP's default code path.
-          hex_beam="$(find "$HOME/.mix/archives" -type f -name Elixir.Hex.beam -print -quit)"
-          test -n "$hex_beam"
-          hex_ebin="$(dirname "$hex_beam")"
+          # The installed production Hex archive strips debug info; use the pinned dev build.
+          hex_ebin="$RUNNER_TEMP/hex-source/_build/dev/lib/hex/ebin"
+          test -f "$hex_ebin/Elixir.Hex.beam"
           dialyzer --build_plt --output_plt "$RUNNER_TEMP/hering.plt" \
             --apps erts kernel stdlib compiler crypto tools syntax_tools parsetools \
             asn1 public_key ssl inets runtime_tools mnesia sasl \

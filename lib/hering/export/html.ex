@@ -54,14 +54,15 @@ defmodule Hering.Export.Html do
   end
 
   defp reject_symlink_components!(root, path) do
-    Enum.reduce(Path.split(path), Path.expand(root), fn segment, parent ->
-      current = Path.join(parent, segment)
+    _ =
+      Enum.reduce(Path.split(path), Path.expand(root), fn segment, parent ->
+        current = Path.join(parent, segment)
 
-      case File.lstat!(current) do
-        %{type: :symlink} -> raise ArgumentError, "symlink in HTML report source: #{path}"
-        _ -> current
-      end
-    end)
+        case File.lstat!(current) do
+          %{type: :symlink} -> raise ArgumentError, "symlink in HTML report source: #{path}"
+          _ -> current
+        end
+      end)
 
     :ok
   end
