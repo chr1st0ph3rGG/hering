@@ -51,7 +51,7 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          mix run --no-compile --no-deps-check --no-start -e 'unless Mix.Project.config()[:version] == System.fetch_env!("REQUESTED_VERSION"), do: System.halt(1)'
+          elixir -e 'Mix.start(); Mix.Project.in_project(:hering, ".", fn _ -> unless Mix.Project.config()[:version] == System.fetch_env!("REQUESTED_VERSION"), do: System.halt(1) end)'
       - name: Prepare docs and package
         run: |
           mix local.hex --force
@@ -120,7 +120,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          mix run --no-compile --no-deps-check --no-start -e 'unless Mix.Project.config()[:version] == System.fetch_env!("VERSION"), do: System.halt(1)'
+          elixir -e 'Mix.start(); Mix.Project.in_project(:hering, ".", fn _ -> unless Mix.Project.config()[:version] == System.fetch_env!("VERSION"), do: System.halt(1) end)'
           if git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null; then
             echo "Tag v$VERSION already exists. Refusing to publish again."
             exit 1
