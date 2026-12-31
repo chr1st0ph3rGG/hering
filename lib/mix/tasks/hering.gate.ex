@@ -79,6 +79,10 @@ defmodule Mix.Tasks.Hering.Gate do
     end
 
     if is_binary(json_path) do
+      if Path.expand(json_path) == Path.expand(report_path) do
+        Mix.raise("gate JSON output must be separate from the input report")
+      end
+
       _ = File.rm(json_path)
     end
 
